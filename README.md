@@ -91,6 +91,17 @@ docker push <реестр>/iron-core:0.2.0
 Порт задаёт `PORT`, логи идут в stdout. По SIGTERM сервер за пару секунд отключает игроков, закрывает базу и выходит; клиенты
 подключаются к новому контейнеру сами, но идущие матчи теряются.
 
+Открыть игру с домашнего компьютера в интернет можно через Tailscale Funnel: адрес постоянный, с HTTPS, а игрокам ничего
+ставить не нужно. Зайти сможет любой, кто знает адрес.
+
+1. В панели Tailscale включите MagicDNS, HTTPS Certificates и разрешите Funnel (`nodeAttrs` с атрибутом `funnel`).
+2. Добавьте `TRUST_PROXY=1` в `.env.docker`.
+3. Запустите `docker compose --profile internet up -d` и откройте ссылку для входа из `docker compose logs tailscale`. Она
+   меняется примерно раз в минуту, берите последнюю. Вход нужен один раз, он хранится в томе `tailscale`.
+
+Адрес покажет `docker compose exec tailscale tailscale --socket=/tmp/tailscaled.sock funnel status`. Закрыть доступ:
+`docker compose stop tailscale`.
+
 Резервная копия базы на ходу:
 
 ```bash

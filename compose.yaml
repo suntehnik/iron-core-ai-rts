@@ -22,5 +22,25 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+  # access from the internet: docker compose --profile internet up -d, then open the sign-in link from its log.
+  # Set TRUST_PROXY=1 in .env.docker, or all players share one address.
+  tailscale:
+    image: tailscale/tailscale:stable
+    profiles: [internet]
+    hostname: iron-core
+    environment:
+      TS_HOSTNAME: iron-core
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_AUTH_ONCE: "true"
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - tailscale:/var/lib/tailscale
+      - ./deploy/tailscale:/config:ro
+    depends_on: [game]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 volumes:
   data:
+  tailscale:
