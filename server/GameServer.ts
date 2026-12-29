@@ -4,6 +4,7 @@ import { Lang } from '../shared/i18n';
 import { ClientMessage, ErrorCode, PROTOCOL_VERSION, ROOM_CODE_LENGTH, ServerMessage } from '../shared/protocol';
 import { LLMConnection } from './ai/llm/LLMClient';
 import { Match, MatchPlayer, MatchResult, Seat, Viewer } from './game/Match';
+import { totalsView } from './game/view';
 import { RateLimit } from './net/limits';
 import { cleanNickname, parseClientMessage } from './net/validate';
 import { Store } from './store/Store';
@@ -29,7 +30,7 @@ interface Client {
   viewer: Viewer;
   match: Match | null;
   seat: Seat | null;
-  /** for their tactician in the arena fight they are looking for */
+  /** the prompt for their commander in the arena fight they are looking for */
   arenaInstructions?: string;
   rate: RateLimit;
   strikes: number;
@@ -247,6 +248,19 @@ export class GameServer {
       const winner = match.seats.find(s => s.team === result.winner)!;
       const loser = match.seats.find(s => s !== winner)!;
       this.store.recordArena(winner.player.accountId, loser.player.accountId);
+      for (const [seat, rival] of [[winner, loser], [loser, winner]]) {
+        const { player, team, director } = seat;
+        this.store.saveJournal(player.accountId, {
+          id: match.id,
+          opponent: rival.player.nickname,
+          won: seat === winner,
+          reason: result.reason,
+          duration: Math.floor(match.state.gameTime),
+          prompt: director.commanderInstructions[team],
+          totals: totalsView(match.state, team),
+          entries: director.battleLog.entries,
+        });
+      }
     }
     for (const seat of match.seats) this.sendProfile(seat.player.accountId);
   }
@@ -372,6 +386,12 @@ export class GameServer {
         return this.joinRoom(c, msg.code);
       case 'leaveLobby':
         return this.leaveLobby(c);
+      case 'journals':
+        return this.send(c, { t: 'journals', ...this.store.journals(accountId, msg.before) });
+      case 'journal': {
+        const journal = this.store.journal(accountId, msg.id);
+        return journal ? this.send(c, { t: 'journal', journal }) : this.error(c, 'bad_request');
+      }
     }
     const { match, seat } = c;
     if (!match || !seat) return;

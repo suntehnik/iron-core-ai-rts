@@ -22,4 +22,6 @@ export const COINS = {
   DAILY_PURCHASE_CAP: 1000,
   DEFAULT_MATCH_LIMIT: 40,
   MAX_MATCH_LIMIT: 200,
+  /** the same for both arena players: a commander runs the whole side, so it takes more than an adviser */
+  ARENA_MATCH_LIMIT: 100,
 };

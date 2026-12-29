@@ -99,6 +99,10 @@ export const GAME_BALANCE = {
   AI_EVENT_REPLAN_COOLDOWN_SEC: 8,
   /** a burst of events (an attack raises several) is gathered this long and sent as one call */
   AI_EVENT_BATCH_SEC: 1,
+  /** arena: battle events between the scheduled reviews get a quick re-plan no more often than this */
+  AI_ARENA_REPLAN_COOLDOWN_SEC: 15,
+  /** arena: both commanders take over right after the start */
+  AI_ARENA_FIRST_DECISION_SEC: 1,
   AI_PLAYER_ORDER_COOLDOWN_SEC: 2,
   AI_FIRST_ENEMY_DECISION_SEC: 18,
 

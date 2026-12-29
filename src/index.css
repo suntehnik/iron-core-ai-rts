@@ -500,7 +500,8 @@
 .scroll-pane .embedded-panel > div:first-child {
   display: none;
 }
-.scroll-pane .embedded-panel > div:last-child {
+.scroll-pane .embedded-panel > div:last-child,
+.scroll-pane .embedded-panel > fieldset {
   padding: 12px;
   font-size: 13px;
 }
@@ -894,6 +895,11 @@
 }
 .speed-controls button[aria-pressed="true"] {
   background: #23575a;
+}
+.game-shell .hands-off button:disabled,
+.game-shell .hands-off input:disabled {
+  opacity: 1;
+  cursor: default;
 }
 .spectator-workspace {
   min-width: 0;

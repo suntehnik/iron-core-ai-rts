@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { DoorOpen, Loader, Swords, Users } from 'lucide-react';
-import { NICKNAME_MAX, ROOM_CODE_LENGTH } from '../../shared/protocol';
+import { createPortal } from 'react-dom';
+import { BookOpen, DoorOpen, Loader, Swords, Users } from 'lucide-react';
+import { COINS } from '../../shared/config/coins';
+import { ARENA_PROMPT_MAX, NICKNAME_MAX, ROOM_CODE_LENGTH } from '../../shared/protocol';
 import { t } from '../../shared/i18n';
 import { GameClient } from '../game/GameClient';
 import { fullscreenOnFirstPlay } from './device';
+import { JournalsModal } from './BattleJournal';
 import { InstructionsField } from './InstructionsField';
-import { TacticianPortrait } from './Portraits';
+import { CommanderPortrait } from './Portraits';
 import { cx } from './ui';
 
 const SECONDARY = 'rounded-lg bg-slate-700 hover:bg-slate-600 disabled:opacity-40 px-2.5 py-1.5 font-semibold phone:min-h-[40px]';
@@ -15,6 +18,7 @@ export const ArenaPanel: React.FC<{ ctrl: GameClient; compact: boolean }> = ({ c
   const { profile, lobby } = ctrl;
   const [name, setName] = useState(profile?.nickname ?? '');
   const [code, setCode] = useState('');
+  const [journals, setJournals] = useState(false);
   useEffect(() => setName(profile?.nickname ?? ''), [profile?.nickname]);
   if (!profile) return null;
   const search = () => {
@@ -28,6 +32,9 @@ export const ArenaPanel: React.FC<{ ctrl: GameClient; compact: boolean }> = ({ c
           <Swords className="w-3.5 h-3.5" /> {t('arena.title')}
         </span>
         <span className="text-[11px] text-slate-300 tabular-nums">{t('arena.record', { w: profile.arena.wins, l: profile.arena.losses })}</span>
+        <button type="button" onClick={() => setJournals(true)} className="flex items-center gap-1 text-[11px] text-teal-300 hover:text-teal-200 phone:min-h-[40px]">
+          <BookOpen className="w-3.5 h-3.5" /> {t('arena.journals')}
+        </button>
         <label className="ml-auto flex items-center gap-1.5 text-[11px] text-slate-400">
           {t('arena.nickname')}
           <input
@@ -41,18 +48,8 @@ export const ArenaPanel: React.FC<{ ctrl: GameClient; compact: boolean }> = ({ c
         </label>
       </div>
       {!compact && <p className="text-slate-300 mt-1 leading-snug">{t('arena.hint')}</p>}
-      <InstructionsField
-        id="arena-instructions"
-        value={ctrl.arenaInstructions}
-        onChange={text => ctrl.setArenaInstructions(text)}
-        icon={<TacticianPortrait size={18} />}
-        open={t('arena.giveOrders')}
-        title={t('arena.ordersTitle')}
-        placeholder={t('arena.ordersPlaceholder')}
-        hint={t('arena.ordersHint')}
-        compact={compact}
-        disabled={lobby.state !== 'idle'} // already sent with the request
-      />
+      <ArenaPrompt ctrl={ctrl} compact={compact} />
+      {profile.coins < COINS.ARENA_MATCH_LIMIT && <p className="mt-1.5 text-[11px] text-amber-200">{t('arena.fewCoins', { n: COINS.ARENA_MATCH_LIMIT })}</p>}
       {lobby.state === 'idle' ? (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <button type="button" onClick={search} className="rounded-lg bg-orange-600 hover:bg-orange-500 px-3 py-1.5 font-heading font-bold text-white flex items-center gap-1.5 phone:min-h-[40px]">
@@ -102,6 +99,26 @@ export const ArenaPanel: React.FC<{ ctrl: GameClient; compact: boolean }> = ({ c
           </button>
         </div>
       )}
+      {journals && createPortal(<JournalsModal ctrl={ctrl} onClose={() => setJournals(false)} />, document.body)}
     </section>
   );
 };
+
+/** The strategy for the commander: the one thing an arena player decides. Also on the result screen, before a rematch. */
+export const ArenaPrompt: React.FC<{ ctrl: GameClient; compact: boolean }> = ({ ctrl, compact }) => (
+  <InstructionsField
+    id="arena-instructions"
+    value={ctrl.arenaInstructions}
+    onChange={text => ctrl.setArenaInstructions(text)}
+    icon={<CommanderPortrait team="player" size={18} />}
+    open={t('arena.giveOrders')}
+    title={t('arena.ordersTitle')}
+    placeholder={t('arena.ordersPlaceholder')}
+    hint={t('arena.ordersHint')}
+    compact={compact}
+    max={ARENA_PROMPT_MAX}
+    rows={compact ? 3 : 5}
+    unfolded
+    disabled={ctrl.lobby.state !== 'idle'} // already sent with the request
+  />
+);

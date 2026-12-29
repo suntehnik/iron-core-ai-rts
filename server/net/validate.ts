@@ -1,7 +1,7 @@
 import { COIN_PACKS, COINS } from '../../shared/config/coins';
 import { LANGS } from '../../shared/i18n';
 import { PRIORITIES, RANGES, STANCES } from '../../shared/labels';
-import { ClientMessage, COMMANDER_INSTRUCTIONS_MAX, EconomyAction, NICKNAME_MAX, ORDER_MAX, PlanPatch, PlayerSettings, ROOM_CODE_LENGTH } from '../../shared/protocol';
+import { ARENA_PROMPT_MAX, ClientMessage, COMMANDER_INSTRUCTIONS_MAX, EconomyAction, NICKNAME_MAX, ORDER_MAX, PlanPatch, PlayerSettings, ROOM_CODE_LENGTH } from '../../shared/protocol';
 import { PadBuildingType } from '../../shared/types/game';
 import { PAD_BUILDINGS } from '../../shared/config/balance';
 
@@ -95,6 +95,16 @@ function settings(v: unknown): Partial<PlayerSettings> | null {
 }
 
 const instructions = (v: unknown): string | undefined => text(v, COMMANDER_INSTRUCTIONS_MAX) || undefined;
+/** The arena prompt keeps its line breaks: players write rules as a list. */
+const arenaPrompt = (v: unknown): string | undefined =>
+  typeof v === 'string'
+    ? v
+        .replace(/\r\n?/g, '\n')
+        .replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+        .slice(0, ARENA_PROMPT_MAX) || undefined
+    : undefined;
 
 export function parseClientMessage(data: string): ClientMessage | null {
   let m: unknown;
@@ -159,11 +169,17 @@ export function parseClientMessage(data: string): ClientMessage | null {
     case 'join': {
       const code = typeof m.code === 'string' ? m.code.trim().toUpperCase() : '';
       const known = code.length === ROOM_CODE_LENGTH && /^[A-Z0-9]+$/.test(code);
-      return { t: 'join', code: known ? code : '', instructions: instructions(m.instructions) };
+      return { t: 'join', code: known ? code : '', instructions: arenaPrompt(m.instructions) };
     }
     case 'queue':
     case 'room':
-      return { t: m.t, instructions: instructions(m.instructions) };
+      return { t: m.t, instructions: arenaPrompt(m.instructions) };
+    case 'journals':
+      return { t: 'journals', before: num(m.before, 0, Number.MAX_SAFE_INTEGER) ?? undefined };
+    case 'journal': {
+      const battle = id(m.id);
+      return battle ? { t: 'journal', id: battle } : null;
+    }
     case 'restart':
     case 'leave':
     case 'confirm':

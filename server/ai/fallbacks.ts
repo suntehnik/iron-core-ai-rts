@@ -276,8 +276,8 @@ function doctrineStance(doctrine: Doctrine, mine: number, theirs: number, time: 
   }
 }
 
-/** Rule-based counter-building commander (the classic game AI) for either side. */
-export function localCommanderDecision(state: GameState, team: Team): EnemyDraft {
+/** Rule-based counter-building commander (the classic game AI) for either side; `persona` names its designs and speaks. */
+export function localCommanderDecision(state: GameState, team: Team, persona: Team = team): EnemyDraft {
   const t = state.teams[team];
   const foe = opposite(team);
   const seen = state.observedEnemyDesigns(team);
@@ -286,7 +286,7 @@ export function localCommanderDecision(state: GameState, team: Team): EnemyDraft
   const next = (name: string, chassisId: ChassisType, modules: string[], role: TacticalRole): RobotDesign => ({
     ...t.design,
     id: `${team}_${Date.now().toString(36)}`,
-    name: commanderDesignName(team, name, t.design.version + 1),
+    name: commanderDesignName(persona, name, t.design.version + 1),
     chassisId,
     modules,
     tacticalRole: role,
@@ -350,7 +350,7 @@ export function localCommanderDecision(state: GameState, team: Team): EnemyDraft
     actions.push({ type: 'build', building: 'radar', where: 'base' });
   } else if (canBuild && econ.metal > 750 && state.buildingCount(team, 'factory') < GAME_BALANCE.MAX_FACTORIES) actions.push({ type: 'build_factory' });
 
-  return { taunt: commanderTaunt(team, Math.random()), design, plan, actions };
+  return { taunt: commanderTaunt(persona, Math.random()), design, plan, actions };
 }
 
 export function localEnemyDecision(state: GameState): EnemyDraft {

@@ -6,6 +6,8 @@ import { TEAM_COLORS } from '../../shared/config/balance';
 import { GameClient } from '../game/GameClient';
 import { Team } from '../../shared/types/game';
 import { usePhoneLayout } from './device';
+import { ArenaPrompt } from './ArenaPanel';
+import { BattleJournal } from './BattleJournal';
 import { CommanderPortrait } from './Portraits';
 import { cx, fmtCoins, formatTime } from './ui';
 import { MessageKey, t } from '../../shared/i18n';
@@ -39,6 +41,7 @@ export const VictoryModal: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
   if (spectator) return <SpectatorResult ctrl={ctrl} winner={winner} />;
 
   const { totals, opponent } = s;
+  const arena = ctrl.mode === 'arena';
   const level = s.level === null ? null : levelConfig(s.level);
   const answers = s.coins.services.production.count + s.coins.services.tactical.count;
   const reason = s.result?.reason ?? 'hq';
@@ -55,7 +58,7 @@ export const VictoryModal: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
             <p className="text-sm text-slate-300 mt-1">
               {opponent ? t(ARENA_TEXT[`${won ? 'won' : 'lost'}_${reason}`], { name: opponent.nickname }) : won ? t('victory.wonText') : t('victory.lostText')}
             </p>
-            {ctrl.mode === 'arena' && ctrl.profile && <p className="text-sm font-semibold mt-1 text-amber-200">{t('arena.record', { w: ctrl.profile.arena.wins, l: ctrl.profile.arena.losses })}</p>}
+            {arena && ctrl.profile && <p className="text-sm font-semibold mt-1 text-amber-200">{t('arena.record', { w: ctrl.profile.arena.wins, l: ctrl.profile.arena.losses })}</p>}
             {level && (
               <p className={`text-sm font-semibold mt-1 ${won ? 'text-amber-200' : 'text-slate-200'}`}>
                 {t(won ? 'victory.levelCleared' : 'victory.levelFailed', { n: level.n, name: levelName(level) })}
@@ -73,6 +76,17 @@ export const VictoryModal: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
           <Stat label={t('stat.orders')} value={answers} />
           <Stat label={t('stat.coins')} value={fmtCoins(s.coins.spent)} />
         </div>
+        {arena && (
+          <div className="mt-3 text-left">
+            <details className="rounded-lg bg-slate-900/50 border border-white/10 px-3 py-2">
+              <summary className="cursor-pointer text-xs font-semibold text-teal-200">{t('arena.journal')}</summary>
+              <div className="mt-2 max-h-[45vh] overflow-y-auto">
+                <BattleJournal entries={s.journal ?? []} newestFirst />
+              </div>
+            </details>
+            <ArenaPrompt ctrl={ctrl} compact={phone} />
+          </div>
+        )}
         {level ? (
           won ? (
             <Buttons

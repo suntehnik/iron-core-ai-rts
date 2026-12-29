@@ -12,6 +12,8 @@ export const TacticalPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
   const { tactics, busy } = ctrl.view!;
   const { plan, reviewIn } = tactics;
   const set = ctrl.setPlan.bind(ctrl);
+  // in the arena the commander sets the plan: the panel only shows it
+  const manual = ctrl.mode !== 'arena';
 
   return (
     <Panel
@@ -22,7 +24,7 @@ export const TacticalPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
         <span className={cx('text-[9px] font-semibold', plan.source === 'agent' ? 'text-cyan-300' : 'text-slate-400')}>{t(SOURCE_KEY[plan.source as keyof typeof SOURCE_KEY])}</span>
       }
     >
-      <div className="p-2.5 flex flex-col gap-1.5 text-[11px]">
+      <fieldset disabled={!manual} className={cx('p-2.5 flex flex-col gap-1.5 text-[11px]', !manual && 'hands-off')}>
         <div className="text-slate-100 leading-snug line-clamp-2" title={plan.summary}>{plan.summary}</div>
         <Row label={t('tac.stance')}>
           {STANCES.map(k => (
@@ -68,7 +70,7 @@ export const TacticalPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
             {t('tac.armyCount', { count: tactics.army })} · {t('tac.armyHp', { n: tactics.avgHpPct })}
             {plan.stance === 'advance' && ` · ${t('tac.wave', { n: tactics.waveSize })}`}
           </span>
-          {reviewIn !== null ? (
+          {!manual ? null : reviewIn !== null ? (
             <span title={t('tac.autoHint')}>
               {busy.tactician ? t('tac.thinking') : reviewIn > 0 ? t('tac.autoIn', { n: reviewIn }) : t('tac.autoReady')}
             </span>
@@ -85,7 +87,7 @@ export const TacticalPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
             <Undo2 className="w-3 h-3" /> {t('tac.revert')}
           </button>
         )}
-      </div>
+      </fieldset>
     </Panel>
   );
 };

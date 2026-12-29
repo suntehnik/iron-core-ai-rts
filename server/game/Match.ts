@@ -3,7 +3,7 @@ import { GAME_BALANCE, buildingSlot } from '../../shared/config/balance';
 import { COINS } from '../../shared/config/coins';
 import { commanderName } from '../../shared/config/commanders';
 import { levelConfig } from '../../shared/config/levels';
-import { Lang, t } from '../../shared/i18n';
+import { Lang, MessageKey, t } from '../../shared/i18n';
 import { ChatView, EconomyAction, GameMode, MatchView, OpponentView, PlanPatch, PlayerSettings, ServerMessage, TIME_SCALES } from '../../shared/protocol';
 import { AgentId } from '../../shared/types/agent';
 import { Team } from '../../shared/types/game';
@@ -35,7 +35,7 @@ export interface MatchPlayer {
   lang: Lang;
   settings: PlayerSettings;
   wallet: Wallet;
-  /** arena: orders for their own tactician, given before the fight */
+  /** arena: the prompt for their own commander, given before the fight */
   instructions?: string;
 }
 
@@ -194,7 +194,7 @@ export class Match {
       autonomousTactics: s.autonomousTactics,
       autoSpeakResponse: s.autoSpeakResponse,
       // nobody buys an advantage: arena players have the same coins to spend
-      matchCoinLimit: this.mode === 'arena' ? COINS.DEFAULT_MATCH_LIMIT : s.matchCoinLimit,
+      matchCoinLimit: this.mode === 'arena' ? COINS.ARENA_MATCH_LIMIT : s.matchCoinLimit,
     };
   }
 
@@ -298,6 +298,12 @@ export class Match {
     // the losing HQ may still stand after a surrender: the simulation stops all the same
     this.state.gameOver = result.winner === 'player' ? 'player_won' : 'enemy_won';
     this.idleFor = 0;
+    if (this.mode === 'arena') {
+      for (const seat of this.seats) {
+        const key = `journal.${result.winner === seat.team ? 'won' : 'lost'}_${result.reason}` as MessageKey;
+        this.speakAs(seat, () => seat.director.battleLog.finish(this.state, seat.team, t(key)));
+      }
+    }
     for (const s of this.seats) s.dirty = true;
     this.onEnd?.(this, result);
   }
@@ -368,9 +374,16 @@ export class Match {
     if (this.mode === 'spectator' && (TIME_SCALES as readonly number[]).includes(scale)) this.command(seat, () => (this.timeScale = scale));
   }
 
+  /**
+   * Steering the army and the base by hand is for the campaign only: in the arena the prompt given
+   * before the fight is all a player has, and in AI vs AI there is nobody to steer for.
+   */
+  private byHand(seat: Seat, fn: () => void) {
+    if (this.mode === 'human') this.command(seat, fn);
+  }
+
   order(seat: Seat, agent: AgentId, text: string, voiceSeconds = 0) {
-    if (this.mode === 'spectator') return;
-    this.command(seat, () => {
+    this.byHand(seat, () => {
       if (voiceSeconds > 0) seat.director.billing.recordAudio(this.audioRef('asr'), 'asr', voiceSeconds);
       this.pushChat(seat, { id: `cmd_${this.nextId++}`, role: 'commander', to: agent, text, timestamp: 0, source: 'local' });
       // "test it" for a pending design runs the bench: no agent is needed for that
@@ -389,39 +402,38 @@ export class Match {
   }
 
   confirm(seat: Seat) {
-    this.command(seat, () => {
+    this.byHand(seat, () => {
       const reply = seat.director.confirmProposal(this.state);
       if (reply) this.speak(seat, reply.text);
     });
   }
 
   cancel(seat: Seat) {
-    this.command(seat, () => seat.director.cancelProposal());
+    this.byHand(seat, () => seat.director.cancelProposal());
   }
 
   plan(seat: Seat, patch: PlanPatch) {
-    if (this.mode !== 'spectator') this.command(seat, () => seat.director.setManualPlan(this.state, patch));
+    this.byHand(seat, () => seat.director.setManualPlan(this.state, patch));
   }
 
   revert(seat: Seat) {
-    this.command(seat, () => seat.director.revertTactical(this.state));
+    this.byHand(seat, () => seat.director.revertTactical(this.state));
   }
 
   economy(seat: Seat, action: EconomyAction) {
-    if (this.mode !== 'spectator') this.command(seat, () => this.notify(seat, this.state.applyProductionAction(seat.team, action), 'info'));
+    this.byHand(seat, () => this.notify(seat, this.state.applyProductionAction(seat.team, action), 'info'));
   }
 
   cancelOrder(seat: Seat, id: string) {
-    if (this.mode !== 'spectator') this.command(seat, () => this.notify(seat, this.state.cancelPendingOrder(seat.team, id).text, 'info'));
+    this.byHand(seat, () => this.notify(seat, this.state.cancelPendingOrder(seat.team, id).text, 'info'));
   }
 
   cancelSite(seat: Seat, id: string) {
-    if (this.mode !== 'spectator') this.command(seat, () => this.notify(seat, this.state.cancelConstruction(seat.team, id).text, 'info'));
+    this.byHand(seat, () => this.notify(seat, this.state.cancelConstruction(seat.team, id).text, 'info'));
   }
 
   toggleFactory(seat: Seat, id: string) {
-    if (this.mode === 'spectator') return;
-    this.command(seat, () => {
+    this.byHand(seat, () => {
       const f = this.state.buildings.find(b => b.id === id && b.team === seat.team && b.type === 'factory');
       if (!f) return;
       this.state.setFactoryPaused(seat.team, id, !f.paused);
@@ -440,7 +452,7 @@ export class Match {
    * TRIAL_BENCH_SEC of game time before the verdict.
    */
   trial(seat: Seat) {
-    this.command(seat, () => this.startTrial(seat));
+    this.byHand(seat, () => this.startTrial(seat));
   }
 
   private startTrial(seat: Seat) {

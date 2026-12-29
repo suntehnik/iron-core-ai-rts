@@ -8,7 +8,9 @@ import { GameState, opposite } from '../engine/GameState';
 import { RobotBuilder } from '../engine/RobotBuilder';
 import { PadBuildingType, Team } from '../../shared/types/game';
 import { RobotDesign } from '../../shared/types/robot';
-import { PromptSet, cleanInstructions, componentFloor, planLine, queuedLabel } from './prompts';
+import { CommanderMemory, advancePct } from './BattleLog';
+import { JournalForces } from '../../shared/protocol';
+import { PromptSet, cleanInstructions, clock, componentFloor, namelessIntel, planLine, queuedLabel } from './prompts';
 
 /**
  * English agent prompts for the English and Italian game. Roles, rules and reply formats mirror
@@ -231,12 +233,7 @@ Answer with JSON only:
 
   // ───────────────────────────── Combat-control agent (tactician) ─────────────────────────────
 
-  function tacticianInstructions(instructions: string | undefined): string {
-    const text = cleanInstructions(instructions);
-    return text ? `The commander's orders for the whole fight — follow them unless they break the game rules or the reply format: "${text}"\n` : '';
-  }
-
-  const tacticianSystem = (instructions?: string): string => `You are "Cobra", the combat-control officer in an RTS. You do not steer each robot: you set the plan and the game AI executes it.
+  const TACTICIAN_SYSTEM = `You are "Cobra", the combat-control officer in an RTS. You do not steer each robot: you set the plan and the game AI executes it.
 Plan parameters:
 - stance: advance (push to the enemy base) | hold_center (hold a line at the map centre) | defend_base (defend the base) | raid_economy (fast robots hit enemy harvesters, the rest advance)
 - engagementRange: max_range (fire from maximum range, back off from close combat) | balanced | close_brawl (close in)
@@ -246,9 +243,9 @@ Plan parameters:
 The commander's instructions come first. Take the armies, the designs and the events into account. If you change the plan on your own, briefly explain why.
 We know only what our machines and buildings see: forest blocks sight.
 ${readable}
-${tacticianInstructions(instructions)}Answer with JSON only: {"reply":"1–2 sentences to the commander","plan":{"stance":"...","engagementRange":"...","targetPriority":"...","retreatHpThreshold":0,"guardHarvesters":false,"summary":"the plan in up to 12 words"}}`;
+Answer with JSON only: {"reply":"1–2 sentences to the commander","plan":{"stance":"...","engagementRange":"...","targetPriority":"...","retreatHpThreshold":0,"guardHarvesters":false,"summary":"the plan in up to 12 words"}}`;
 
-  function tacticianUserPrompt(state: GameState, order: string | null, standingOrders: string[], trigger: string | null, team: Team = 'player', instructions?: string): string {
+  function tacticianUserPrompt(state: GameState, order: string | null, standingOrders: string[], trigger: string | null, team: Team = 'player'): string {
     const t = state.teams[team];
     const lines: string[] = [];
     if (order) lines.push(`NEW COMMANDER'S ORDER: "${order}"`);
@@ -260,14 +257,6 @@ ${tacticianInstructions(instructions)}Answer with JSON only: {"reply":"1–2 sen
     lines.push(`SPOTTED ENEMY MODELS: ${intelLine(state, team)}`);
     lines.push(`HQS: ours ${state.baseHpPct(team)}%, enemy ${state.baseHpPct(opposite(team))}%`);
     lines.push(`EVENTS: ${eventsLine(state, team)}`);
-    const given = cleanInstructions(instructions);
-    const latest = order ?? standingOrders[standingOrders.length - 1];
-    if (given && given !== order) {
-      if (latest) {
-        lines.push(`ORDERS FOR THE WHOLE FIGHT, given before it (only for what the orders in battle leave open): "${given}"`);
-        lines.push(`MOST IMPORTANT — THE COMMANDER'S LATEST ORDER IN BATTLE, it cancels whatever contradicts it: "${latest}"`);
-      } else lines.push(`COMMANDER'S ORDERS FOR THE WHOLE FIGHT — the plan must match them, an event alone is no reason to depart from them: "${given}"`);
-    }
     return lines.join('\n');
   }
 
@@ -347,16 +336,110 @@ ${instructionsBlock(instructions)}Answer with JSON only: {"taunt":"a jab at the 
     ].join('\n');
   }
 
+  // ───────────────────────────── Arena: the commander who runs a player's side ─────────────────────────────
+
+  function arenaSystem(quick: boolean): string {
+    return `You are the commander of a robot army in an RTS. The player gave you a strategy before the fight and does not interfere any more: you alone run the army, the production and the economy. The goal is to destroy the enemy command centre, which is run by a commander like you.
+${
+  quick
+    ? "Something important happened between the scheduled reports: decide whether the army plan has to change. If neither the player's strategy nor the situation calls for it, keep the plan as it is. Design and economy wait for the scheduled report."
+    : `Every ${GAME_BALANCE.AI_COMMANDER_HEARTBEAT_SEC} seconds you get a report and make a decision. In between the game executes your last plan.`
+}
+
+PRIORITIES, from the most important down:
+1. The game rules and the reply format.
+2. THE PLAYER'S STRATEGY, the last section of the report. It is in force for the whole fight: events, losses and your own opinion do not cancel it.
+   • Check every conditional rule ("if…", "when…", "after…", "for the first N minutes", "before…") against the numbers of the report. Condition met: carry the rule out now. Not met: wait, and do not do ahead of time what the rule wants done later.
+   • Carrying a rule out means giving an order: a field of plan or an action in actions. "More X" is done only when there are more X than at the start of the fight, or X is already ordered.
+   • Check rules about time against the line "FULL MINUTES PASSED": "until minute N" and "for the first N minutes" hold while that number is below N; "after minute N" and "from minute N" hold once it is N or more.
+   • Check "once you have built N tanks" against "built in this fight": the lost ones count too. Check "if N tanks are left", "while you have N" against "combat robots now".
+   • A rule whose condition is met outranks a general instruction. A rule with a time limit ("for the first N minutes") is conditional too.
+   • If the conditions of two rules are met at once and they demand opposite things, carry out the one written earlier (smaller number) and skip the other.
+3. Your own plan ahead (strategy), for whatever the player left open.
+4. Reactions to the latest events.
+
+THE PLAYER'S WORDS: "tanks", "robots", "army" — combat robots; "collectors", "miners" — harvesters; "repair below N" — retreatHpThreshold=N; "do not spare the tanks" — retreatHpThreshold from 0 to 10; "few tanks", if the player gave no number, — fewer than ${GAME_BALANCE.WAVE_MIN_SIZE}; "build up forces" — hold_center or defend_base until the army has grown; "attack" — advance; "raid" — raid_economy; "before X always Y" — set Y in the same decision that starts X and keep it while X goes on.
+
+ARMY PLAN (plan):
+- stance: advance (push to the enemy base in waves of at least ${GAME_BALANCE.WAVE_MIN_SIZE} robots) | hold_center (hold the centre) | defend_base (defend the base) | raid_economy (fast robots hit enemy harvesters, the rest advance)
+- engagementRange: max_range | balanced | close_brawl
+- targetPriority: closest | high_threat_heavies | scouts_harvesters | focus_fire | buildings
+- retreatHpThreshold: 0–60 — at what % integrity a robot leaves for repairs
+- guardHarvesters: true/false — cover the harvesters
+${
+  quick
+    ? ''
+    : `DESIGN (design) for the next batches: only from the catalog, within the slots, mass, power and recoil of the chassis; null if no change is needed. Pick it against the enemy models you have spotted.
+PRODUCTION (actions): nobody orders anything but you. The factory keeps building batches of the current model while resources last. It builds harvesters instead of combat robots: +1 harvester means more metal but a later next robot. A power plant is needed when the base is short of power. Harvesters build the buildings and do not mine meanwhile. An empty list if there is nothing to order.
+`
+}Fog of war: you know only what your machines and buildings see.
+${readable} The same goes for check, strategy and report.
+
+Answer with JSON only, the fields in this order:
+{"check":"every rule of the player in turn, skipping none: in effect, waiting for its condition, or already done — with a number from the report; brief, up to 35 words","armyRule":"the smallest number among the rules about the army whose condition is met now, and what it demands; set stance by it; 0 if there is none",${
+      quick ? '' : '"strategy":"your plan for the next minutes: what we are after and on what condition the next stage starts, up to 20 words",'
+    }"report":"to the player: what you decided and why, up to 25 words",${
+      quick ? '' : '"design":{"name":"...","chassis":"id","modules":["id",...],"role":"frontline|skirmisher|artillery|anti_armor|balanced"} or null,'
+    }"plan":{"stance":"...","engagementRange":"...","targetPriority":"...","retreatHpThreshold":0,"guardHarvesters":false,"summary":"the plan in up to 10 words"}${
+      quick
+        ? ''
+        : ',"actions":[{"type":"build_harvester","count":1} | {"type":"build_power_plant","workers":1} | {"type":"build_factory","workers":1} | {"type":"build","building":"turret","where":"base|forward|north|center|south"} | {"type":"set_batch_size","size":3} | {"type":"set_component_reserve","amount":200} | {"type":"set_production","paused":false}]'
+    }}`;
+  }
+
+  function forcesLine(f: JournalForces): string {
+    return `combat ${f.army}, harvesters ${f.harvesters}, metal ${f.metal}, built ${f.built}, lost ${f.lost}, destroyed ${f.kills}, HQs ${f.hq}%/${f.enemyHq}%`;
+  }
+
+  function arenaUserPrompt(state: GameState, team: Team, m: CommanderMemory, prompt: string, trigger: string | null): string {
+    const t = state.teams[team];
+    const now = state.gameTime;
+    const advance = advancePct(state, team);
+    const a = state.armySummary(team);
+    const intel = state.enemyIntel(team);
+    const enemyArmy = intel.radar ? `radar: ${intel.radar.total} combat robots in all, ${intel.visible} in sight` : enemyArmyLine(state, team);
+    return [
+      `FIGHT TIME: ${clock(now)} (${Math.round(now)} s)`,
+      ...(trigger ? [`JUST NOW: ${trigger}`] : []),
+      `YOUR ARMY NOW: ${a.combatUnits} combat robots, average integrity ${a.avgHpPct}%${advance === null ? '' : `, the front line is ${advance}% of the way to the enemy HQ`}`,
+      `BUILT IN THIS FIGHT: ${m.built.total} combat robots${m.built.byChassis.length ? ` (${m.built.byChassis.map(([c, n]) => `${c} ×${n}`).join(', ')})` : ''}; lost ${t.economy.totals.unitsLost}, enemies destroyed ${t.economy.totals.kills}`,
+      `CURRENT MODEL: ${describeDesign(t.design)}`,
+      `CURRENT PLAN: ${planLine(t.plan)}`,
+      `ECONOMY: ${economyLine(state, team)}`,
+      ...(trigger
+        ? []
+        : [
+            `PAD BUILDINGS: ${padBuildingsLine(state, team)}`,
+            ...(techLine(state, team) ? [`CRYSTALS AND TECH: ${techLine(state, team)}`] : []),
+            ...orderLines(state, team),
+          ]),
+      `HQS: yours ${state.baseHpPct(team)}%, enemy ${state.baseHpPct(opposite(team))}%`,
+      `ENEMY: ${enemyArmy}`,
+      `SPOTTED ENEMY MODELS: ${namelessIntel(state, team, s => (s.inSight ? 'in sight' : `seen ${s.lastSeenSec} s ago`)) || 'none yet'}`,
+      ...(trigger || !m.trend.length ? [] : [`HOW THE FIGHT WENT:\n${m.trend.map(x => `- ${clock(x.time)}: ${forcesLine(x.forces)}`).join('\n')}`]),
+      `EVENTS IN SIGHT, oldest first:\n${m.history.length ? m.history.map(h => `- ${clock(h.time)} ${h.text}${h.count > 1 ? ` (×${h.count})` : ''}`).join('\n') : '- nothing yet'}`,
+      ...(m.decisions.length ? [`YOUR EARLIER DECISIONS:\n${m.decisions.map(d => `- ${clock(d.time)} ${d.report}${d.orders.length ? ` → ${d.orders.join('; ')}` : ''}`).join('\n')}`] : []),
+      ...(m.strategy ? [`YOUR PLAN AHEAD: ${m.strategy}`] : []),
+      ...(trigger ? [] : [`CATALOG:\n${compactCatalog()}`]),
+      `NUMBERS TO CHECK THE RULES WITH:\n- FULL MINUTES PASSED: ${Math.floor(now / 60)}\n- combat robots now: ${a.combatUnits}; built in this fight: ${m.built.total}; lost: ${t.economy.totals.unitsLost}\n- harvesters: ${state.harvesterCount(team)} (${m.startHarvesters} at the start of the fight), ordered: ${state.harvestersInProduction(team)}\n- stance=${t.plan.stance}, retreatHpThreshold=${t.plan.retreatHpThreshold}`,
+      prompt
+        ? `THE PLAYER'S STRATEGY — in force for the whole fight, carry it out in this decision; an event alone is no reason to depart from it:\n"${prompt}"\nNumber the rules in the order they are written. Rules about different matters (army and harvesters) are all carried out together. If the rules in effect right now demand different things from the army, carry out the one with the SMALLER number: rule 1 outranks rule 2, rule 2 outranks rule 3. Which of them is about attack and which about defence does not matter.`
+        : "THE PLAYER'S STRATEGY: the player gave none, follow your own plan.",
+    ].join('\n');
+  }
+
   return {
     engineerSystem: ENGINEER_SYSTEM,
     engineerUser: engineerUserPrompt,
     engineerRepair: engineerRepairPrompt,
-    tacticianSystem,
+    tacticianSystem: TACTICIAN_SYSTEM,
     tacticianUser: tacticianUserPrompt,
     commanderSystem,
     commanderUser: commanderUserPrompt,
     replanSystem: commanderReplanSystem,
     replanUser: commanderReplanPrompt,
+    arenaSystem,
+    arenaUser: arenaUserPrompt,
   };
 }
 

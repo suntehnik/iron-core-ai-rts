@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FC, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AgentConsole } from '../src/components/AgentConsole';
+import { BattleJournal } from '../src/components/BattleJournal';
+import { CommanderPanel } from '../src/components/CommanderPanel';
 import { BriefingOverlay } from '../src/components/BriefingOverlay';
 import { CoinPanel } from '../src/components/CoinPanel';
 import { EventFeed } from '../src/components/EventFeed';
@@ -36,6 +38,7 @@ function renderHud(ctrl: GameClient): Record<string, string> {
     AgentConsole: [AgentConsole, { ctrl }],
     TrialPanel: [TrialPanel, { ctrl }],
     ...(ctrl.mode === 'spectator' ? { SpectatorPanel: [SpectatorPanel, { ctrl }] as [FC<never>, object] } : {}),
+    ...(ctrl.mode === 'arena' ? { CommanderPanel: [CommanderPanel, { ctrl }] as [FC<never>, object], BattleJournal: [BattleJournal, { entries: ctrl.view!.journal! }] as [FC<never>, object] } : {}),
     ArenaPanel: [ArenaPanel, { ctrl, compact: false }],
     ConnectionScreen: [ConnectionScreen, { ctrl }],
     InterceptPanel: [InterceptPanel, { ctrl }],

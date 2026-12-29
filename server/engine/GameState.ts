@@ -84,7 +84,7 @@ export function basicDesign(design: RobotDesign): RobotDesign {
   return RobotBuilder.calculateStats(swapped).isValid ? swapped : RobotBuilder.repairDesign(swapped).design;
 }
 
-function isPadType(type: BuildingType): type is PadBuildingType {
+export function isPadType(type: BuildingType): type is PadBuildingType {
   return type in PAD_BUILDINGS;
 }
 

@@ -9,6 +9,9 @@ import {
   GameMode,
   LobbyView,
   MatchView,
+  ARENA_PROMPT_MAX,
+  Journal,
+  JournalSummary,
   PROTOCOL_VERSION,
   PlanPatch,
   PlayerProfile,
@@ -100,8 +103,10 @@ export class GameClient {
   muted = storage.get(MUTED_KEY) === '1';
   /** Optional orders for the teal commander in AI vs AI, kept between visits */
   allyInstructions = storage.get(ALLY_INSTRUCTIONS_KEY) ?? '';
-  /** Optional orders the player's own tactician gets for every arena fight, kept between visits */
+  /** The strategy for the player's own commander in the arena, kept between visits */
   arenaInstructions = storage.get(ARENA_INSTRUCTIONS_KEY) ?? '';
+  /** saved arena fights: the pages loaded so far, and the one being read */
+  journals: { list: JournalSummary[]; more: boolean; open: Journal | null } = { list: [], more: false, open: null };
   voice = { listening: false, transcript: '', speaking: false, supported: voiceService.isSupported(), error: '' };
 
   private socket: Socket | null = null;
@@ -209,6 +214,12 @@ export class GameClient {
         return; // drawn by the frame loop, not by React
       case 'lobby':
         this.lobby = msg.lobby;
+        break;
+      case 'journals':
+        this.journals = { ...this.journals, list: [...this.journals.list, ...msg.list], more: msg.more };
+        break;
+      case 'journal':
+        this.journals = { ...this.journals, open: msg.journal };
         break;
       case 'notice':
         this.notify(msg.text, msg.tone);
@@ -365,6 +376,22 @@ export class GameClient {
     this.send({ t: 'join', code, instructions: this.arenaInstructions });
   }
 
+  /** The first page of saved fights, or the next one. */
+  loadJournals(older = false) {
+    const { list } = this.journals;
+    if (!older) this.journals = { ...this.journals, list: [], more: false };
+    this.send({ t: 'journals', before: older ? list[list.length - 1]?.at : undefined });
+  }
+
+  openJournal(id: string) {
+    this.send({ t: 'journal', id });
+  }
+
+  closeJournal() {
+    this.journals = { ...this.journals, open: null };
+    this.bump();
+  }
+
   leaveLobby() {
     this.send({ t: 'leaveLobby' });
   }
@@ -415,7 +442,7 @@ export class GameClient {
   }
 
   setArenaInstructions(text: string) {
-    this.arenaInstructions = text.slice(0, COMMANDER_INSTRUCTIONS_MAX);
+    this.arenaInstructions = text.slice(0, ARENA_PROMPT_MAX);
     storage.set(ARENA_INSTRUCTIONS_KEY, this.arenaInstructions);
     this.bump();
   }

@@ -7,7 +7,7 @@ import { parseClientMessage } from '../server/net/validate';
 import { Store } from '../server/store/Store';
 import { COINS } from '../shared/config/coins';
 import { setLanguage } from '../shared/i18n';
-import { COMMANDER_INSTRUCTIONS_MAX, ORDER_MAX } from '../shared/protocol';
+import { ARENA_PROMPT_MAX, COMMANDER_INSTRUCTIONS_MAX, ORDER_MAX } from '../shared/protocol';
 import { RECONNECT_GRACE_SEC } from '../server/game/Match';
 import { serverUrl } from '../src/net/socket';
 import { Table } from './harness';
@@ -75,34 +75,92 @@ describe('arena', () => {
     expect(rows).toBeGreaterThan(0);
   });
 
-  it('orders steer only the own side, and nobody can stop the clock', async () => {
+  it('nobody steers by hand, touches the other side or stops the clock', async () => {
     const { table, a, b } = await duel();
-    table.run(1);
+    table.run(2);
+    const { state } = table.match(a);
+    const { team } = table.seat(a);
+    const mine = () => state.buildings.filter(x => x.team === team);
+    state.teams[team].economy.metal = 5000;
+    const plan = JSON.stringify(state.teams[team].plan);
+    const { batchSize } = state.teams[team].economy;
+    const count = mine().length;
+    const chat = a.view!.chat.length;
     a.setPlan({ stance: 'defend_base', retreatHpThreshold: 35 });
+    a.revertTactical();
+    a.sendOrder('Все в атаку!', 'tactician');
+    a.sendOrder('Больше брони', 'engineer');
+    a.confirmProposal();
+    a.startTrial();
+    a.economyAction({ type: 'build_power_plant' });
+    a.economyAction({ type: 'build', building: 'turret' });
+    a.economyAction({ type: 'set_batch_size', size: batchSize + 1 });
+    a.economyAction({ type: 'set_production', paused: true });
+    for (const f of state.buildings.filter(x => x.type === 'factory')) a.toggleFactory(f.id);
     a.togglePause();
     a.backToMenu();
     b.setTimeScale(4);
-    table.run(1);
-    const { state, timeScale } = table.match(a);
-    expect(state.teams[table.seat(a).team].plan).toMatchObject({ stance: 'defend_base', retreatHpThreshold: 35 });
-    expect(state.teams[table.seat(b).team].plan.stance).not.toBe('defend_base');
+    expect(JSON.stringify(state.teams[team].plan)).toBe(plan);
+    expect(state.teams[team].economy.batchSize).toBe(batchSize);
+    expect(mine()).toHaveLength(count);
+    expect(state.buildings.some(x => x.paused)).toBe(false);
+    table.run(0.5);
+    expect(a.view!.chat).toHaveLength(chat);
+    expect(a.view!.proposal).toBeNull();
     expect(state.isPaused).toBe(false);
-    expect(timeScale).toBe(1);
-    expect(state.gameTime).toBeGreaterThan(1.8);
-    // a building of the other side cannot be switched off by its id
-    const theirs = state.buildings.find(x => x.type === 'factory' && x.team === table.seat(b).team)!;
-    a.toggleFactory(theirs.id);
-    expect(theirs.paused).toBeFalsy();
+    expect(table.match(a).timeScale).toBe(1);
+    expect(state.gameTime).toBeGreaterThan(2.3);
+  });
+
+  it('the journal of a fight is saved for both sides, and each player reads only their own', async () => {
+    const table = new Table();
+    const boxes = [new Map<string, string>(), new Map<string, string>()];
+    const [a, b] = [await table.join(boxes[0]), await table.join(boxes[1])];
+    a.setNickname('Альфа');
+    b.setNickname('Bravo');
+    a.setArenaInstructions('Держи центр');
+    b.setArenaInstructions('SECRET-PROMPT');
+    a.findOpponent();
+    b.findOpponent();
+    for (let i = 0; i < 40; i++) {
+      table.run(1);
+      await new Promise(r => setTimeout(r)); // the commanders answer between the steps
+    }
+    expect(a.view!.journal!.some(e => e.kind === 'decision')).toBe(true);
+    a.surrender();
+    table.run(0.3);
+
+    const back = await table.join(boxes[0]); // another visit: the journal comes from the database
+    back.loadJournals();
+    expect(back.journals.list).toHaveLength(1);
+    expect(back.journals.more).toBe(false);
+    expect(back.journals.list[0]).toMatchObject({ opponent: 'Bravo', won: false, reason: 'surrender', duration: 40 });
+    const { id } = back.journals.list[0];
+    back.openJournal(id);
+    const { open } = back.journals;
+    expect(open).toMatchObject({ id, prompt: 'Держи центр' });
+    expect(open!.entries.filter(e => e.kind === 'decision').length).toBeGreaterThanOrEqual(2);
+    expect(open!.entries[open!.entries.length - 1].text).toBe('Поражение: вы сдались.');
+    b.loadJournals();
+    b.openJournal(b.journals.list[0].id);
+    expect(b.journals.open).toMatchObject({ opponent: 'Альфа', won: true, prompt: 'SECRET-PROMPT' });
+    expect(table.received(a).concat(table.received(back)).join('\n')).not.toContain('SECRET-PROMPT');
+
+    const stranger = await table.join();
+    stranger.loadJournals();
+    stranger.openJournal(id);
+    expect(stranger.journals).toMatchObject({ list: [], open: null });
   });
 
   it('the wire carries nothing the fog of war hides, nor the other side\'s plans', async () => {
-    const { table, a, b } = await duel();
-    b.sendOrder('SECRET-ORDER больше брони', 'engineer');
+    const table = new Table();
+    const [a, b] = [await table.join(), await table.join()];
+    a.setNickname('Альфа');
+    b.setNickname('Bravo');
+    b.setArenaInstructions('SECRET-ORDER больше брони');
+    a.findOpponent();
+    b.findOpponent();
     table.run(1);
-    await vi.waitFor(() => {
-      table.run(0.1);
-      expect(b.view!.busy.engineer).toBe(false);
-    });
     const bSeat = table.seat(b);
     const { state } = table.match(a);
     state.teams[bSeat.team].economy.metal = 7777;
@@ -218,14 +276,12 @@ describe('arena', () => {
     const b = await table.join();
     a.findOpponent();
     b.findOpponent();
-    a.economyAction({ type: 'build_power_plant' });
-    b.economyAction({ type: 'build_power_plant' });
     const { state } = table.match(a);
     for (const team of ['player', 'enemy'] as const) state.teams[team].economy.metal = 5000;
     table.run(40);
     // a scouted machine keeps the name its owner gave it
     const seen = a.view!.events.map(e => (e.type === 'enemy_new_design' ? '' : e.text));
-    expect(JSON.stringify([seen, a.view!.chat, a.view!.production, a.view!.tactics, a.view!.serial])).not.toMatch(/[а-яё]/i);
+    expect(JSON.stringify([seen, a.view!.chat, a.view!.commander, a.view!.production, a.view!.tactics, a.view!.serial])).not.toMatch(/[а-яё]/i);
     expect(b.view!.events.length).toBeGreaterThan(0);
     expect(b.view!.events.every(e => /[а-яё]/i.test(e.text))).toBe(true);
   }, 30_000);
@@ -323,7 +379,10 @@ describe('what a client may send', () => {
     const order = parseClientMessage(JSON.stringify({ t: 'order', agent: 'engineer', input: 'voice', text: 'я'.repeat(9000) + '\u0000', seconds: 1e9 }));
     expect(order).toMatchObject({ seconds: 60 });
     expect((order as { text: string }).text).toHaveLength(ORDER_MAX);
-    expect((parseClientMessage(JSON.stringify({ t: 'queue', instructions: 'я'.repeat(9000) })) as { instructions: string }).instructions).toHaveLength(COMMANDER_INSTRUCTIONS_MAX);
+    expect((parseClientMessage(JSON.stringify({ t: 'queue', instructions: 'я'.repeat(9000) })) as { instructions: string }).instructions).toHaveLength(ARENA_PROMPT_MAX);
+    // the arena prompt is a list of rules: its lines stay lines
+    expect(parseClientMessage(JSON.stringify({ t: 'queue', instructions: ' раз\r\nдва\u0000\n\n\n\nтри ' }))).toEqual({ t: 'queue', instructions: 'раз\nдва \n\nтри' });
+    expect((parseClientMessage(JSON.stringify({ t: 'start', mode: 'spectator', level: 1, instructions: 'я'.repeat(9000) })) as { instructions: string }).instructions).toHaveLength(COMMANDER_INSTRUCTIONS_MAX);
     expect(parseClientMessage('{"t":"room","instructions":{"a":1}}')).toEqual({ t: 'room' });
     expect(parseClientMessage(JSON.stringify({ t: 'economy', action: { type: 'build_harvester', count: 1e9, team: 'enemy' } }))).toEqual({ t: 'economy', action: { type: 'build_harvester', count: 8 } });
     expect(parseClientMessage(JSON.stringify({ t: 'settings', settings: { matchCoinLimit: 1e9, model: 'x' } }))).toEqual({ t: 'settings', settings: { matchCoinLimit: COINS.MAX_MATCH_LIMIT } });

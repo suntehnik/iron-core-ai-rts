@@ -41,6 +41,8 @@ import {
   EngineerPortrait,
   TacticianPortrait,
 } from "./components/Portraits";
+import { BattleJournal } from "./components/BattleJournal";
+import { CommanderPanel } from "./components/CommanderPanel";
 import { MessageKey, t } from "../shared/i18n";
 import { fmtCoins } from "./components/ui";
 
@@ -67,6 +69,9 @@ export const App: React.FC = () => {
   const [panel, setPanel] = useState<Surface | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const spectator = ctrl.mode === "spectator";
+  const arena = ctrl.mode === "arena";
+  const agentTitle: MessageKey = spectator ? "spec.titleShort" : arena ? "arena.commander" : "layout.agent";
+  const title = (p: Surface): MessageKey => (p === "agent" ? agentTitle : p === "map" && arena ? "arena.journal" : TITLES[p]);
   const phone = usePhoneLayout();
   const view = ctrl.view;
   const lastReply = [...(view?.chat ?? [])]
@@ -156,7 +161,7 @@ export const App: React.FC = () => {
         >
           <RailButton
             icon={<ChevronsUp />}
-            name={t(spectator ? "top.aiVsAi" : "layout.order")}
+            name={t(spectator ? "top.aiVsAi" : arena ? "arena.rail" : "layout.order")}
             selected={panel === "agent"}
             onClick={() => toggle("agent")}
             badge={!!view.proposal}
@@ -181,6 +186,7 @@ export const App: React.FC = () => {
             selected={panel === "map"}
             onClick={() => toggle("map")}
           />
+          {!arena && (
           <button
             className={`rail-mic ${ctrl.voice.listening ? "listening" : ""}`}
             aria-label={t(
@@ -194,6 +200,7 @@ export const App: React.FC = () => {
           >
             {ctrl.voice.listening ? <MicOff /> : <Mic />}
           </button>
+          )}
         </nav>
         <div className="minimap-slot">
           <Minimap ctrl={ctrl} version={version} />
@@ -204,7 +211,7 @@ export const App: React.FC = () => {
             onClick={() => setPanel("agent")}
             aria-label={t("console.expand")}
           >
-            {spectator ? (
+            {spectator || arena ? (
               <CommanderPortrait team="player" size={34} />
             ) : ctrl.activeAgent === "engineer" ? (
               <EngineerPortrait size={34} />
@@ -214,6 +221,8 @@ export const App: React.FC = () => {
             <span aria-live="polite">
               {spectator
                 ? (view.intercepts[0]?.text ?? t("spec.firstDecision"))
+                : arena
+                  ? (view.commander?.report || t("arena.firstDecision"))
                 : busy
                   ? t("common.thinking")
                   : view.proposal
@@ -244,23 +253,13 @@ export const App: React.FC = () => {
           hidden={!panel}
           aria-label={
             panel
-              ? t(
-                  panel === "agent" && spectator
-                    ? "spec.titleShort"
-                    : TITLES[panel],
-                )
+              ? t(title(panel))
               : undefined
           }
         >
           <header className="work-heading">
             <h2>
-              {panel
-                ? t(
-                    panel === "agent" && spectator
-                      ? "spec.titleShort"
-                      : TITLES[panel],
-                  )
-                : ""}
+              {panel ? t(title(panel)) : ""}
             </h2>
             <button
               ref={closeRef}
@@ -274,6 +273,8 @@ export const App: React.FC = () => {
             <div className="agent-pane" hidden={panel !== "agent"}>
               {spectator ? (
                 <SpectatorPanel ctrl={ctrl} />
+              ) : view.commander ? (
+                <CommanderPanel ctrl={ctrl} />
               ) : (
                 <AgentConsole ctrl={ctrl} />
               )}
@@ -309,8 +310,14 @@ export const App: React.FC = () => {
                   <Minus />
                 </button>
               </div>
-              <InterceptPanel ctrl={ctrl} />
-              <EventFeed ctrl={ctrl} />
+              {view.journal ? (
+                <BattleJournal entries={view.journal} newestFirst />
+              ) : (
+                <>
+                  <InterceptPanel ctrl={ctrl} />
+                  <EventFeed ctrl={ctrl} />
+                </>
+              )}
             </div>
             <div className="scroll-pane" hidden={panel !== "coins"}>
               <CoinPanel ctrl={ctrl} />

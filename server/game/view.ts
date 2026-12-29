@@ -1,6 +1,6 @@
 import { GAME_BALANCE, PAD_BUILDINGS } from '../../shared/config/balance';
 import { t } from '../../shared/i18n';
-import { BuildOption, CoinsView, CommanderView, DesignView, EffectTick, FactoryView, MatchView, ProductionView, ProposalView, ShotTick, TickMessage, TotalsView, TrialRowView, TrialView, UnitInfo, UnitTick } from '../../shared/protocol';
+import { ArenaCommanderView, BuildOption, CoinsView, CommanderView, DesignView, EffectTick, FactoryView, MatchView, ProductionView, ProposalView, ShotTick, TickMessage, TotalsView, TrialRowView, TrialView, UnitInfo, UnitTick } from '../../shared/protocol';
 import { Building, PadBuildingType, Team } from '../../shared/types/game';
 import { RobotDesign } from '../../shared/types/robot';
 import { describeAction } from '../ai/parsing';
@@ -16,6 +16,8 @@ import type { Match, Seat } from './Match';
  */
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
+/** Journal lines that travel with the match view. */
+const JOURNAL_SHOWN = 60;
 const step = (v: number, k: number) => Math.round(v / k) * k;
 
 // ───────────────────────────── Slow part: fields sent when they change ─────────────────────────────
@@ -71,6 +73,9 @@ export function matchView(m: Match, seat: Seat): MatchView {
     intercepts: seat.intercepts,
     enemyBrief: m.mode === 'human' ? { design: s.teams[foe].design.name, plan: s.teams[foe].plan.summaryRu } : null,
     commanders: spectator ? { player: commanderView(m, seat, 'player'), enemy: commanderView(m, seat, 'enemy') } : null,
+    commander: m.mode === 'arena' ? arenaCommanderView(m, seat) : null,
+    // the whole journal is read after the fight, from the database
+    journal: m.mode === 'arena' ? seat.director.battleLog.entries.slice(-JOURNAL_SHOWN) : null,
     coins: coinsView(seat),
     totals: totalsView(s, me),
   };
@@ -274,7 +279,7 @@ function trialView(s: GameState, seat: Seat): TrialView | null {
   };
 }
 
-function totalsView(s: GameState, team: Team): TotalsView {
+export function totalsView(s: GameState, team: Team): TotalsView {
   const x = s.teams[team].economy.totals;
   return { metal: Math.round(x.metalMined + x.scrapReclaimed), built: x.unitsBuilt, lost: x.unitsLost, kills: x.kills, harvestersLost: x.harvestersLost };
 }
@@ -294,6 +299,19 @@ function commanderView(m: Match, seat: Seat, team: Team): CommanderView {
     metal: Math.floor(s.teams[team].economy.metal),
     hqPct: s.baseHpPct(team),
     totals: totalsView(s, team),
+  };
+}
+
+function arenaCommanderView(m: Match, seat: Seat): ArenaCommanderView {
+  const { director, team } = seat;
+  const last = director.battleLog.lastDecision;
+  return {
+    thinking: director.busy[team === 'enemy' ? 'enemy' : 'ally'],
+    reviewIn: Math.ceil(director.reviewIn(m.state)),
+    report: last?.text ?? '',
+    check: last?.check ?? '',
+    strategy: director.battleLog.strategy,
+    prompt: director.commanderInstructions[team],
   };
 }
 

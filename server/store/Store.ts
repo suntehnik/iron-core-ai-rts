@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { recordVictory } from '../../shared/campaign';
 import { COINS } from '../../shared/config/coins';
-import { PlayerProfile, PlayerSettings } from '../../shared/protocol';
+import { Journal, JournalSummary, PlayerProfile, PlayerSettings } from '../../shared/protocol';
 import { AIService, Wallet } from '../ai/AIBilling';
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
@@ -33,6 +33,19 @@ interface AccountRow {
   settings: string;
 }
 
+interface JournalRow {
+  battle: string;
+  at: number;
+  opponent: string;
+  won: number;
+  reason: JournalSummary['reason'];
+  duration: number;
+}
+
+const summary = (r: JournalRow): JournalSummary => ({ id: r.battle, at: r.at, opponent: r.opponent, won: !!r.won, reason: r.reason, duration: r.duration });
+
+/** Fights in one answer to the client. */
+export const JOURNAL_PAGE = 30;
 const DAY_MS = 86_400_000;
 /** Coins are kept as whole thousandths: sums of fractional prices stay exact. */
 const milli = (coins: number) => Math.round(coins * 1000);
@@ -76,6 +89,20 @@ export class Store {
         at INTEGER NOT NULL,
         PRIMARY KEY (account, ref)
       );
+      CREATE TABLE IF NOT EXISTS journals (
+        account TEXT NOT NULL REFERENCES accounts(id),
+        battle TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        opponent TEXT NOT NULL,
+        won INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        duration INTEGER NOT NULL,
+        prompt TEXT NOT NULL,
+        totals TEXT NOT NULL,
+        entries TEXT NOT NULL,
+        PRIMARY KEY (account, battle)
+      );
+      CREATE INDEX IF NOT EXISTS journals_by_time ON journals (account, at);
     `);
   }
 
@@ -147,6 +174,30 @@ export class Store {
       this.db.prepare('UPDATE accounts SET wins = wins + 1 WHERE id = ?').run(winner);
       this.db.prepare('UPDATE accounts SET losses = losses + 1 WHERE id = ?').run(loser);
     });
+  }
+
+  // ───────────────────────────── Battle journals ─────────────────────────────
+
+  /** Every arena fight is kept, once for each side: a player reads only their own. */
+  saveJournal(account: string, j: Omit<Journal, 'at'>) {
+    this.db
+      .prepare('INSERT OR REPLACE INTO journals (account, battle, at, opponent, won, reason, duration, prompt, totals, entries) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(account, j.id, this.now(), j.opponent, j.won ? 1 : 0, j.reason, j.duration, j.prompt, JSON.stringify(j.totals), JSON.stringify(j.entries));
+  }
+
+  /** A page of the account's fights, newest first. */
+  journals(account: string, before = Number.MAX_SAFE_INTEGER): { list: JournalSummary[]; more: boolean } {
+    const rows = this.db
+      .prepare('SELECT battle, at, opponent, won, reason, duration FROM journals WHERE account = ? AND at < ? ORDER BY at DESC LIMIT ?')
+      .all(account, before, JOURNAL_PAGE + 1) as unknown as JournalRow[];
+    return { list: rows.slice(0, JOURNAL_PAGE).map(summary), more: rows.length > JOURNAL_PAGE };
+  }
+
+  journal(account: string, battle: string): Journal | null {
+    const row = this.db.prepare('SELECT * FROM journals WHERE account = ? AND battle = ?').get(account, battle) as unknown as
+      | (JournalRow & { prompt: string; totals: string; entries: string })
+      | undefined;
+    return row ? { ...summary(row), prompt: row.prompt, totals: JSON.parse(row.totals), entries: JSON.parse(row.entries) } : null;
   }
 
   // ───────────────────────────── Coins ─────────────────────────────

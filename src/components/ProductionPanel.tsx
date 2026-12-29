@@ -18,6 +18,8 @@ const PAD_ICONS: Record<PadBuildingType, React.ReactNode> = {
 /** Mining, factory queues and base construction (brief §3, §7). */
 export const ProductionPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
   const view = ctrl.view!;
+  // in the arena the commander orders everything: the panel only shows
+  const manual = view.mode !== 'arena';
   const p = view.production;
   const { factories, harvesters } = p;
   const allPaused = factories.length > 0 && factories.every(f => f.paused);
@@ -28,7 +30,7 @@ export const ProductionPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
       summary={`${factories.map(f => f.status).join(' · ') || t('prod.summaryNoFactories')} · ${t('prod.summaryHarvesters', { n: harvesters.count, max: harvesters.max })}`}
       title={<><Factory className="w-3.5 h-3.5 text-teal-300" /> {t('prod.title')}</>}
       right={
-        factories.length > 1 ? (
+        manual && factories.length > 1 ? (
           <button
             type="button"
             onClick={() => ctrl.economyAction({ type: 'set_production', paused: !allPaused })}
@@ -53,8 +55,8 @@ export const ProductionPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
                 <span className="font-semibold text-slate-100">{t('prod.factory', { n: i + 1 })}</span>
                 <span className="flex items-center gap-1.5">
                   <span className={cx('text-[10px]', f.active ? 'text-teal-300' : 'text-amber-300')}>{f.status}</span>
-                  {f.built < 1 && <CancelButton title={t('prod.cancelSite')} onClick={() => ctrl.cancelSite(f.id)} />}
-                  {f.built >= 1 && (
+                  {manual && f.built < 1 && <CancelButton title={t('prod.cancelSite')} onClick={() => ctrl.cancelSite(f.id)} />}
+                  {manual && f.built >= 1 && (
                     <button
                       type="button"
                       onClick={() => ctrl.toggleFactory(f.id)}
@@ -88,7 +90,7 @@ export const ProductionPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="text-[10px] text-amber-300">{p.status}</span>
-                <CancelButton title={t('prod.cancelSite')} onClick={() => ctrl.cancelSite(p.id)} />
+                {manual && <CancelButton title={t('prod.cancelSite')} onClick={() => ctrl.cancelSite(p.id)} />}
               </span>
             </div>
             <ProgressBar value={p.built} color="#f2b134" className="mt-1.5" />
@@ -110,7 +112,7 @@ export const ProductionPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
                   {o.why}
                 </span>
                 <span className="shrink-0 text-[10px] text-slate-400 tabular-nums">{t('unit.sec', { n: o.left })}</span>
-                <CancelButton title={t('prod.queueCancel')} onClick={() => ctrl.cancelPendingOrder(o.id)} />
+                {manual && <CancelButton title={t('prod.queueCancel')} onClick={() => ctrl.cancelPendingOrder(o.id)} />}
               </div>
             ))}
           </div>
@@ -119,23 +121,23 @@ export const ProductionPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
         <div className="flex items-center justify-between">
           <span className="text-slate-300">{t('prod.batchSize')}</span>
           <div className="flex items-center gap-1">
-            <button
+            {manual && <button
               type="button"
               className="w-6 h-6 rounded bg-slate-800 border border-white/10 flex items-center justify-center hover:bg-slate-700"
               onClick={() => ctrl.economyAction({ type: 'set_batch_size', size: p.batchSize - 1 })}
               aria-label={t('prod.less')}
             >
               <Minus className="w-3 h-3" />
-            </button>
+            </button>}
             <span className="w-5 text-center font-bold tabular-nums">{p.batchSize}</span>
-            <button
+            {manual && <button
               type="button"
               className="w-6 h-6 rounded bg-slate-800 border border-white/10 flex items-center justify-center hover:bg-slate-700"
               onClick={() => ctrl.economyAction({ type: 'set_batch_size', size: p.batchSize + 1 })}
               aria-label={t('prod.more')}
             >
               <Plus className="w-3 h-3" />
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -145,23 +147,23 @@ export const ProductionPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
               <Gem className="w-3.5 h-3.5 text-fuchsia-300" /> {t('prod.crystals')}
             </span>
             <div className="flex items-center gap-1">
-              <button
+              {manual && <button
                 type="button"
                 className="w-6 h-6 rounded bg-slate-800 border border-white/10 flex items-center justify-center hover:bg-slate-700"
                 onClick={() => ctrl.economyAction({ type: 'set_crystal_reserve', amount: p.crystalReserve - 20 })}
                 aria-label={t('prod.less')}
               >
                 <Minus className="w-3 h-3" />
-              </button>
+              </button>}
               <span className="w-7 text-center font-bold tabular-nums">{p.crystalReserve}</span>
-              <button
+              {manual && <button
                 type="button"
                 className="w-6 h-6 rounded bg-slate-800 border border-white/10 flex items-center justify-center hover:bg-slate-700"
                 onClick={() => ctrl.economyAction({ type: 'set_crystal_reserve', amount: p.crystalReserve + 20 })}
                 aria-label={t('prod.more')}
               >
                 <Plus className="w-3 h-3" />
-              </button>
+              </button>}
             </div>
           </div>
         )}
@@ -177,7 +179,7 @@ export const ProductionPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-1.5">
+        {manual && <div className="grid grid-cols-1 gap-1.5">
           {p.options.map(o => (
             <BuildButton key={o.kind} option={o} hasFactory={factories.length > 0} onClick={() => ctrl.economyAction(orderOf(o))} />
           ))}
@@ -187,7 +189,7 @@ export const ProductionPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
               <Lock className="w-3 h-3" /><span>{t(`building.${type}` as MessageKey)}</span><span>{t('pad.locked', { n: level })}</span>
             </div>)}
           </details>
-        </div>
+        </div>}
       </div>
     </Panel>
   );

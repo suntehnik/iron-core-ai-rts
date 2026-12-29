@@ -11,12 +11,14 @@ import { ChassisType, DesignBars, RobotDesign } from './types/robot';
  * In every message the viewer's own side is 'player' (teal) and the other one is 'enemy' (orange),
  * whichever side of the map they really play. Nothing here says how the agents reach their answers.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const WS_PATH = '/ws';
 /** Longest order to an agent, characters. */
 export const ORDER_MAX = 500;
-/** Longest instructions given before a match: to the teal commander in AI vs AI, to the own tactician in the arena. */
+/** Longest instructions for the teal commander in AI vs AI. */
 export const COMMANDER_INSTRUCTIONS_MAX = 500;
+/** Longest arena prompt: there it is all a player has to win with. */
+export const ARENA_PROMPT_MAX = 1500;
 export const NICKNAME_MAX = 16;
 export const ROOM_CODE_LENGTH = 5;
 export const TIME_SCALES = [1, 2, 4] as const;
@@ -222,6 +224,66 @@ export interface BuildingView {
   working: boolean;
 }
 
+/** One line of a battle journal: something that happened in sight of the side, or its commander's decision. */
+export interface JournalEntry {
+  /** game time, seconds */
+  time: number;
+  kind: 'event' | 'decision';
+  /** what happened, or the commander's report */
+  text: string;
+  significant?: boolean;
+  /** decisions only: a scheduled review, or a quick answer to battle events */
+  cause?: 'start' | 'review' | 'battle';
+  /** which of the player's rules apply now */
+  check?: string;
+  /** the plan for the minutes to come */
+  strategy?: string;
+  /** what was ordered, in words */
+  orders?: string[];
+  forces?: JournalForces;
+}
+
+export interface JournalForces {
+  army: number;
+  harvesters: number;
+  metal: number;
+  built: number;
+  lost: number;
+  kills: number;
+  hq: number;
+  enemyHq: number;
+}
+
+export interface JournalSummary {
+  id: string;
+  /** end of the fight, ms since the epoch */
+  at: number;
+  opponent: string;
+  won: boolean;
+  reason: 'hq' | 'surrender' | 'disconnect';
+  /** seconds */
+  duration: number;
+}
+
+/** A saved arena fight as its player's side saw it. */
+export interface Journal extends JournalSummary {
+  prompt: string;
+  totals: TotalsView;
+  entries: JournalEntry[];
+}
+
+/** The commander who runs the player's side in the arena. */
+export interface ArenaCommanderView {
+  thinking: boolean;
+  /** seconds until the next scheduled review */
+  reviewIn: number;
+  report: string;
+  check: string;
+  strategy: string;
+  /** what the player told them before the fight */
+  prompt: string;
+}
+
 export interface OpponentView {
   nickname: string;
   wins: number;
@@ -269,6 +331,9 @@ export interface MatchView {
   /** what the HQ knows of the AI general's current model and plan */
   enemyBrief: { design: string; plan: string } | null;
   commanders: Record<Team, CommanderView> | null;
+  /** arena: the viewer's own commander and the journal of the fight so far, oldest first; null in other modes */
+  commander: ArenaCommanderView | null;
+  journal: JournalEntry[] | null;
   coins: CoinsView;
   totals: TotalsView;
 }
@@ -327,6 +392,9 @@ export type ServerMessage =
   /** read this answer aloud */
   | { t: 'speak'; text: string }
   | { t: 'purchased'; coins: number }
+  /** saved fights, newest first; `more` — there are older ones */
+  | { t: 'journals'; list: JournalSummary[]; more: boolean }
+  | { t: 'journal'; journal: Journal }
   | { t: 'error'; code: ErrorCode };
 
 export type EconomyAction =
@@ -370,9 +438,12 @@ export type ClientMessage =
   | { t: 'nickname'; nickname: string }
   /** `purchaseId` makes a repeated request (a lost answer) count once */
   | { t: 'buy'; pack: CoinPackId; purchaseId: string }
-  /** `instructions` are for the player's own tactician; the opponent never sees them */
+  /** `instructions` are the prompt for the player's own commander; the opponent never sees it */
   | { t: 'queue'; instructions?: string }
   | { t: 'room'; instructions?: string }
   | { t: 'join'; code: string; instructions?: string }
   | { t: 'leaveLobby' }
+  /** the player's own saved fights, older than `before` (ms) */
+  | { t: 'journals'; before?: number }
+  | { t: 'journal'; id: string }
   | { t: 'surrender' };

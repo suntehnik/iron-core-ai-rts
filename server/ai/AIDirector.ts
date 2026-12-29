@@ -12,15 +12,16 @@ import { AIBilling, AIParticipant, Wallet, DecisionRateLimiter } from './AIBilli
 import { localCommanderDecision, localEngineer, localTactician } from './fallbacks';
 import { llmGate } from './llm/gate';
 import { LLMConnection, LLMError, LLMResponse, chatJSON, cloudReady } from './llm/LLMClient';
-import { asString, normalizeActions, normalizePlan } from './parsing';
+import { asString, describePlan, normalizeActions, normalizePlan } from './parsing';
 import { PROMPTS_RU, PromptSet, parseCostLimitPct } from './prompts';
 import { englishPrompts } from './promptsEn';
-import { COMMANDER_INSTRUCTIONS_MAX } from '../../shared/protocol';
+import { BattleLog } from './BattleLog';
+import { ARENA_PROMPT_MAX, COMMANDER_INSTRUCTIONS_MAX, JournalEntry } from '../../shared/protocol';
 import { getLanguage, t } from '../../shared/i18n';
 
 /** 'ally' = the teal AI commander that replaces the human in AI-vs-AI mode. */
 export type AgentKey = 'engineer' | 'tactician' | 'enemy' | 'ally';
-/** 'human' — a player against an AI commander; 'spectator' — AI vs AI; 'arena' — player against player, no AI commanders. */
+/** 'human' — a player against an AI commander; 'spectator' — AI vs AI; 'arena' — player against player, each with a commander who runs the side by the player's prompt. */
 export type DirectorMode = 'human' | 'spectator' | 'arena';
 
 export interface AgentCallInfo {
@@ -49,12 +50,17 @@ const BUDGET = {
   enemy: { in: 1600, out: 320, max: 480 },
   /** quick plan-only re-plan of an AI commander on battle events */
   replan: { in: 450, out: 90, max: 200 },
+  /** a commander who runs a player's side in the arena: the scheduled review and the quick answer to battle events */
+  arena: { in: 3600, out: 380, max: 900 },
+  arenaQuick: { in: 1700, out: 260, max: 700 },
 };
 
 /** Commanders' full reports come every ~30 s in the background, so a slow (local) model may take its time. */
 const COMMANDER_TIMEOUT_MS = 45000;
 /** A re-plan on a battle event that arrives later than this is stale: the game AI keeps the last plan. */
 const REPLAN_TIMEOUT_MS = 20000;
+/** Arena: battle events this close to a scheduled review are left to it. */
+const ARENA_REVIEW_SOON_SEC = 5;
 
 interface AgentCallResult {
   res: LLMResponse | null;
@@ -84,7 +90,7 @@ export class AIDirector {
   public pendingProposal: ProductionProposal | null = null;
   public lastTactical: TacticalDecision | null = null;
   public standingOrders: string[] = [];
-  /** Instructions given before the match, per side: to the teal commander in AI-vs-AI, to the player's own tactician in the arena */
+  /** Instructions given before the match, per side: to the teal commander in AI-vs-AI, to the player's own commander in the arena */
   public commanderInstructions: Record<Team, string> = { player: '', enemy: '' };
   /** Outcomes of this match's LLM calls (counts and kinds only) for the match-end analytics */
   public readonly llmStats = new LLMMatchStats();
@@ -99,8 +105,13 @@ export class AIDirector {
   /** Event watermark per side: significant events counted so far, and the last event id already handled */
   private seenSignificant = { player: 0, enemy: 0 };
   private handledEventId: Record<Team, number> = { player: 0, enemy: 0 };
-  /** arena: the tactician has turned the instructions into the first plan */
-  private briefed = false;
+  /** arena: re-plans on battle events between the scheduled reviews */
+  private arenaCooldown = new DecisionRateLimiter(GAME_BALANCE.AI_ARENA_REPLAN_COOLDOWN_SEC);
+  /** arena: the journal of this side, and what its commander remembers */
+  public battleLog = new BattleLog();
+  private logTimer = 0;
+  /** arena: the commander has made a decision by the player's prompt at least once */
+  private commanded = false;
   private macroTimer = 0;
   private generation = 0;
 
@@ -147,7 +158,10 @@ export class AIDirector {
     this.pendingProposal = null;
     this.lastTactical = null;
     this.standingOrders = [];
-    this.briefed = false;
+    this.arenaCooldown.reset();
+    this.battleLog = new BattleLog();
+    this.logTimer = 0;
+    this.commanded = false;
     this.heartbeat.reset();
     this.replanCooldown.reset();
     this.orderCooldown.reset();
@@ -162,15 +176,7 @@ export class AIDirector {
   update(state: GameState, dt: number) {
     if (state.isPaused || state.gameOver) return;
 
-    if (this.mode === 'arena') {
-      // instructions given before the fight set the first plan at once, not at the first battle event
-      const instructions = this.commanderInstructions[this.humanTeam];
-      if (instructions && !this.briefed && !this.busy.tactician) {
-        this.briefed = true;
-        void this.runTactical(state, instructions, null);
-      }
-      return this.updateTactician(state);
-    }
+    if (this.mode === 'arena') return this.updateArena(state, dt);
 
     // Baseline game AI for the opponent's economy (runs regardless of LLM availability)
     const spectator = this.mode === 'spectator';
@@ -227,14 +233,16 @@ export class AIDirector {
       this.markEventsHandled(state, team);
       return null;
     }
+    const cooldown = this.mode === 'arena' ? this.arenaCooldown : this.replanCooldown;
     // The burst is timed from its first event (events are stored newest first)
     const burstStart = fresh[fresh.length - 1].time;
-    if (busy || state.gameTime - burstStart < GAME_BALANCE.AI_EVENT_BATCH_SEC || !this.replanCooldown.ready(team, state.gameTime)) return null;
+    if (busy || state.gameTime - burstStart < GAME_BALANCE.AI_EVENT_BATCH_SEC || !cooldown.ready(team, state.gameTime)) return null;
     this.markEventsHandled(state, team);
-    this.replanCooldown.mark(team, state.gameTime);
+    cooldown.mark(team, state.gameTime);
     return fresh
       .slice(0, 4)
-      .map(e => e.text)
+      // the enemy commander names its models, and in the arena such a name could hide an order for ours
+      .map(e => (this.mode === 'arena' && e.type === 'enemy_new_design' ? t('journal.newEnemyModel') : e.text))
       .join('; ');
   }
 
@@ -249,7 +257,7 @@ export class AIDirector {
   }
 
   setCommanderInstructions(team: Team, text: string) {
-    this.commanderInstructions[team] = text.trim().slice(0, COMMANDER_INSTRUCTIONS_MAX);
+    this.commanderInstructions[team] = text.trim().slice(0, this.mode === 'arena' ? ARENA_PROMPT_MAX : COMMANDER_INSTRUCTIONS_MAX);
     this.events.changed();
   }
 
@@ -537,7 +545,6 @@ export class AIDirector {
     if (!text) return null;
     const refusal = this.orderRefusal('tactician');
     if (refusal) return refusal;
-    this.briefed = true; // an order in battle outranks them; they stay in every prompt
     this.standingOrders = [...this.standingOrders, text].slice(-3);
     return this.runTactical(state, text, null);
   }
@@ -551,14 +558,12 @@ export class AIDirector {
     this.events.changed();
     const gen = this.generation;
     const prev = state.teams[this.humanTeam].plan;
-    const instructions = this.commanderInstructions[this.humanTeam];
     const { res, coins, error, noCoins } = await this.callAgent(
       'player',
       'tactical',
       BUDGET.tactician,
-      // once there are orders in battle, the instructions step back to a line of the report
-      this.prompts.tacticianSystem(this.standingOrders.length ? '' : instructions),
-      this.prompts.tacticianUser(state, order, this.standingOrders, trigger, this.humanTeam, instructions),
+      this.prompts.tacticianSystem,
+      this.prompts.tacticianUser(state, order, this.standingOrders, trigger, this.humanTeam),
     );
     if (gen !== this.generation) return null;
     this.busy.tactician = false;
@@ -719,6 +724,115 @@ export class AIDirector {
     this.events.changed();
   }
 
+  // ───────────────────────────── Arena commander ─────────────────────────────
+
+  /**
+   * Each arena player's side is run by a commander of its own: a review every
+   * AI_COMMANDER_HEARTBEAT_SEC and quick re-plans on battle events in between.
+   */
+  private updateArena(state: GameState, dt: number) {
+    const team = this.humanTeam;
+    const key = commanderKey(team);
+    this.logTimer -= dt;
+    if (this.logTimer <= 0) {
+      this.logTimer = 1;
+      if (this.battleLog.observe(state, team)) this.events.changed();
+    }
+    // Mining is the commander's business: the player may have rules for it. The game steps in only
+    // while the commander is out of reach, or the base would starve.
+    this.macroTimer -= dt;
+    if (this.macroTimer <= 0 && this.lastCall[key]?.source === 'fallback') {
+      this.macroTimer = 3;
+      this.baselineMacro(state, team);
+    }
+    const now = state.gameTime;
+    if (!this.busy[key] && now >= GAME_BALANCE.AI_ARENA_FIRST_DECISION_SEC && this.heartbeat.ready(key, now)) {
+      this.heartbeat.mark(key, now);
+      this.markEventsHandled(state, team);
+      void this.commandArena(state, null);
+    }
+    // events just before a review wait for it: it sees them too and decides more
+    const reviewSoon = this.reviewIn(state) < ARENA_REVIEW_SOON_SEC;
+    const trigger = this.takeEventTrigger(state, team, this.cloudEnabled(), this.busy[key] || reviewSoon);
+    if (trigger) void this.commandArena(state, trigger);
+  }
+
+  /** Seconds until the next scheduled review of the arena commander. */
+  reviewIn(state: GameState): number {
+    return this.heartbeat.secondsUntil(commanderKey(this.humanTeam), state.gameTime);
+  }
+
+  /** One decision of the arena commander; `trigger` — battle events that ask for a quick, plan-only one. */
+  private async commandArena(state: GameState, trigger: string | null) {
+    const team = this.humanTeam;
+    const key = commanderKey(team);
+    const log = this.battleLog;
+    const quick = trigger !== null;
+    this.busy[key] = true;
+    this.events.changed();
+    const gen = this.generation;
+    const { res, coins, error, noCoins } = await this.callAgent(
+      'player',
+      'tactical',
+      quick ? BUDGET.arenaQuick : BUDGET.arena,
+      this.prompts.arenaSystem(quick),
+      this.prompts.arenaUser(state, team, log.memory(state), this.commanderInstructions[team], trigger),
+      quick ? REPLAN_TIMEOUT_MS : COMMANDER_TIMEOUT_MS,
+    );
+    if (gen !== this.generation) return;
+    this.busy[key] = false;
+    if (state.gameOver) return;
+    if (res) {
+      this.lastCall[key] = { source: 'llm', latencyMs: res.latencyMs, coins, model: res.model, at: state.gameTime };
+      const orders = this.carryOut(state, team, {
+        design: quick || !res.data.design ? null : (RobotBuilder.normalizeDesign(res.data.design, state.teams[team].design, team)?.design ?? null),
+        plan: res.data.plan ? normalizePlan(res.data.plan, state.teams[team].plan, 'agent') : null,
+        actions: quick ? [] : normalizeActions(res.data.actions),
+      });
+      this.commanded = true;
+      const text = (field: string, max: number) => asString(res.data[field]).slice(0, max);
+      const cause: JournalEntry['cause'] = quick ? 'battle' : log.lastDecision ? 'review' : 'start';
+      log.decision(state, team, {
+        cause,
+        text: text('report', 400) || state.teams[team].plan.summaryRu,
+        check: text('check', 500),
+        strategy: text('strategy', 400),
+        orders,
+      });
+    } else if (!quick) {
+      const wasInTouch = this.lastCall[key]?.source !== 'fallback';
+      this.lastCall[key] = { source: 'fallback', latencyMs: 0, coins: 0, error, at: state.gameTime };
+      if (wasInTouch) log.event(state.gameTime, t(noCoins ? 'journal.noCoins' : 'journal.outOfTouch'), true, false);
+      // A plan made by the player's prompt stays in force. Only a side that never had one is run by the book.
+      if (!this.commanded) {
+        const { design, plan, actions } = localCommanderDecision(state, team, 'player');
+        const orders = this.carryOut(state, team, { design, plan, actions });
+        log.decision(state, team, { cause: log.lastDecision ? 'review' : 'start', text: t('journal.byBook'), orders });
+      }
+    }
+    this.events.changed();
+  }
+
+  /** Applies a decision; returns what was ordered, in words. */
+  private carryOut(state: GameState, team: Team, d: { design: RobotDesign | null; plan: TacticalPlan | null; actions: ProductionAction[] }): string[] {
+    const orders: string[] = [];
+    const current = state.teams[team];
+    let { design } = d;
+    if (design && !RobotBuilder.calculateStats(design).isValid) design = RobotBuilder.repairDesign(design).design;
+    if (design) design = state.fitDesign(team, design);
+    if (design && designSignature(design) !== designSignature(current.design)) {
+      state.setDesign(team, design);
+      orders.push(t('journal.newModel', { name: design.name }));
+    }
+    if (d.plan) {
+      if (planChanged(current.plan, d.plan)) orders.push(describePlan(d.plan));
+      state.setPlan(team, d.plan);
+    }
+    // what the base cannot pay for yet waits in the order queue
+    for (const a of d.actions) if (!isIdle(state, team, a)) orders.push(state.applyAgentAction(team, a));
+    return orders;
+  }
+
   private log(text: string) {
     if (!process.env.VITEST) console.warn(`[agents] ${text}`);
   }
@@ -732,6 +846,23 @@ function planChanged(a: TacticalPlan, b: TacticalPlan): boolean {
     a.retreatHpThreshold !== b.retreatHpThreshold ||
     a.guardHarvesters !== b.guardHarvesters
   );
+}
+
+/** Models like to repeat settings that already stand: such an "order" would only litter the journal. */
+function isIdle(state: GameState, team: Team, a: ProductionAction): boolean {
+  const e = state.teams[team].economy;
+  switch (a.type) {
+    case 'set_batch_size':
+      return a.size === e.batchSize;
+    case 'set_component_reserve':
+      return a.amount === e.componentReserve;
+    case 'set_crystal_reserve':
+      return a.amount === e.crystalReserve;
+    case 'set_production':
+      return state.buildings.filter(b => b.team === team && b.type === 'factory').every(f => f.paused === a.paused);
+    default:
+      return false;
+  }
 }
 
 function commanderKey(team: Team): 'enemy' | 'ally' {

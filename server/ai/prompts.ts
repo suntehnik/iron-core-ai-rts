@@ -1,3 +1,4 @@
+import { CommanderMemory, advancePct } from './BattleLog';
 import { COMMANDERS } from './commanders';
 import { DOCTRINE_TEXT } from './doctrines';
 import { ProductionProposal } from './types';
@@ -5,6 +6,7 @@ import { CHASSIS_CATALOG, MODULES_CATALOG } from '../../shared/config/catalog';
 import { GAME_BALANCE, PAD_BUILDINGS } from '../../shared/config/balance';
 import { GameState, opposite } from '../engine/GameState';
 import { RobotBuilder } from '../engine/RobotBuilder';
+import { JournalForces } from '../../shared/protocol';
 import { PadBuildingType, PendingOrder, TacticalPlan, Team } from '../../shared/types/game';
 import { COMMANDER_INSTRUCTIONS_MAX } from '../../shared/protocol';
 import { RobotDesign } from '../../shared/types/robot';
@@ -268,13 +270,7 @@ export function parseCostLimitPct(order: string): number | null {
 
 // ───────────────────────────── Combat-control agent (tactician) ─────────────────────────────
 
-/** What an arena player told their tactician before the fight. */
-function tacticianInstructions(instructions: string | undefined): string {
-  const text = cleanInstructions(instructions);
-  return text ? `Указания командира на весь бой — следуй им, если они не нарушают правила игры и формат ответа: «${text}»\n` : '';
-}
-
-export const tacticianSystem = (instructions?: string): string => `Ты — «Кобра», офицер управления боевыми машинами в RTS. Ты не ведёшь каждого робота — ты задаёшь план, игровой AI его исполняет.
+export const TACTICIAN_SYSTEM = `Ты — «Кобра», офицер управления боевыми машинами в RTS. Ты не ведёшь каждого робота — ты задаёшь план, игровой AI его исполняет.
 Параметры плана:
 - stance: advance (наступать на базу врага) | hold_center (держать линию у центра карты) | defend_base (оборона базы) | raid_economy (быстрые машины бьют добытчиков врага, остальные наступают)
 - engagementRange: max_range (бить с предельной дистанции, отходить от ближнего боя) | balanced | close_brawl (сближаться вплотную)
@@ -283,7 +279,7 @@ export const tacticianSystem = (instructions?: string): string => `Ты — «К
 - guardHarvesters: true/false — прикрывать своих добытчиков
 Инструкции командира главнее всего. Учитывай состав армий, конструкции и события. Если меняешь план сам — коротко объясни почему.
 О противнике известно только то, что видят наши машины и здания: лес закрывает обзор.
-${tacticianInstructions(instructions)}Ответ — только JSON: {"reply":"1–2 предложения командиру","plan":{"stance":"...","engagementRange":"...","targetPriority":"...","retreatHpThreshold":0,"guardHarvesters":false,"summary":"суть плана до 12 слов"}}`;
+Ответ — только JSON: {"reply":"1–2 предложения командиру","plan":{"stance":"...","engagementRange":"...","targetPriority":"...","retreatHpThreshold":0,"guardHarvesters":false,"summary":"суть плана до 12 слов"}}`;
 
 export function tacticianUserPrompt(
   state: GameState,
@@ -291,7 +287,6 @@ export function tacticianUserPrompt(
   standingOrders: string[],
   trigger: string | null,
   team: Team = 'player',
-  instructions?: string,
 ): string {
   const t = state.teams[team];
   const lines: string[] = [];
@@ -304,16 +299,6 @@ export function tacticianUserPrompt(
   lines.push(`ЗАМЕЧЕННЫЕ МОДЕЛИ ВРАГА: ${intelLine(state, team)}`);
   lines.push(`ШТАБЫ: наш ${state.baseHpPct(team)}%, вражеский ${state.baseHpPct(opposite(team))}%`);
   lines.push(`СОБЫТИЯ: ${eventsLine(state, team)}`);
-  // What must win goes last, right before the decision: the live model follows that line best.
-  // An order given in battle is newer than the instructions, so it takes their place there.
-  const given = cleanInstructions(instructions);
-  const latest = order ?? standingOrders[standingOrders.length - 1];
-  if (given && given !== order) {
-    if (latest) {
-      lines.push(`УКАЗАНИЯ НА ВЕСЬ БОЙ, данные до него (только для того, о чём приказы в бою молчат): «${given}»`);
-      lines.push(`ГЛАВНОЕ — ПОСЛЕДНИЙ ПРИКАЗ КОМАНДИРА В БОЮ, он отменяет противоречащие ему указания: «${latest}»`);
-    } else lines.push(`УКАЗАНИЯ КОМАНДИРА НА ВЕСЬ БОЙ — план обязан им соответствовать, событие само по себе не повод от них отступать: «${given}»`);
-  }
   return lines.join('\n');
 }
 
@@ -412,27 +397,142 @@ export function enemyUserPrompt(state: GameState): string {
   return commanderUserPrompt(state, 'enemy');
 }
 
+// ───────────────────────────── Arena: the commander who runs a player's side ─────────────────────────────
+
+/** Minutes and seconds next to plain seconds: players write their rules in minutes. */
+export const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
+/**
+ * The player's rules are read and weighed by the model alone: the code neither parses nor enforces
+ * them. The prompt says in what order things count and what the player's words mean in game terms.
+ */
+export function arenaSystem(quick: boolean): string {
+  return `Ты — командор армии роботов в RTS. Игрок перед боем дал тебе стратегию и больше не вмешивается: армией, производством и экономикой управляешь ты один. Цель — уничтожить командный центр противника; им управляет такой же командор.
+${
+  quick
+    ? 'Между плановыми сводками случилось важное событие: реши, нужно ли менять план армии. Если стратегия игрока и обстановка этого не требуют — оставь план прежним. Конструкцию и экономику решишь в плановой сводке.'
+    : `Каждые ${GAME_BALANCE.AI_COMMANDER_HEARTBEAT_SEC} секунд ты получаешь сводку и принимаешь решение. Между решениями игра исполняет твой последний план.`
+}
+
+ПРИОРИТЕТЫ, от главного к второстепенному:
+1. Правила игры и формат ответа.
+2. СТРАТЕГИЯ ИГРОКА — последний раздел сводки. Она в силе весь бой: события, потери и твоё мнение её не отменяют.
+   • Условное правило («если…», «когда…», «после того как…», «первые N минут», «перед…») сверь с числами сводки. Условие выполнено — исполняй правило сейчас. Не выполнено — жди и не делай раньше срока того, что правило велит сделать потом.
+   • Исполнить правило — значит отдать приказ: поставить поле plan или добавить действие в actions. «Увеличь число X» исполнено, только когда X стало больше, чем было в начале боя, или X уже заказан.
+   • Правила о времени сверяй со строкой «ПРОШЛО ПОЛНЫХ МИНУТ»: «до N-й минуты» и «первые N минут» действуют, пока это число меньше N; «после N-й минуты» и «с N-й минуты» — когда оно не меньше N.
+   • «Сделаешь», «построишь N танков» сверяй с числом «построено за бой»: погибшие тоже считаются. «Осталось», «есть N танков» — с числом «боевых машин сейчас».
+   • Правило с выполненным условием важнее общего указания. Правило со сроком («первые N минут») — тоже условное.
+   • Если условия выполнены сразу у двух правил, а требуют они противоположного, исполняй то, что написано раньше (номер меньше), второе пропусти.
+3. Твой собственный замысел (strategy) — в том, о чём игрок молчит.
+4. Реакция на последние события.
+
+СЛОВА ИГРОКА: «танки», «машины», «армия» — боевые машины; «сборщики», «харвестеры» — добытчики; «ремонт ниже N%», «repair below N» — retreatHpThreshold=N; «не жалей танки» — retreatHpThreshold от 0 до 10; «мало танков», если игрок не назвал число, — меньше ${GAME_BALANCE.WAVE_MIN_SIZE}; «копи силы» — hold_center или defend_base, пока армия не вырастет; «атака» — advance; «рейд» — raid_economy; «перед X всегда Y» — задай Y в том же решении, в котором начинаешь X, и держи, пока X продолжается.
+
+ПЛАН АРМИИ (plan):
+- stance: advance (наступать на базу врага волнами от ${GAME_BALANCE.WAVE_MIN_SIZE} машин) | hold_center (держать центр) | defend_base (оборона базы) | raid_economy (быстрые машины бьют добытчиков врага, остальные наступают)
+- engagementRange: max_range | balanced | close_brawl
+- targetPriority: closest | high_threat_heavies | scouts_harvesters | focus_fire | buildings
+- retreatHpThreshold: 0–60 — при какой прочности в процентах машина уходит на ремонт
+- guardHarvesters: true/false — прикрывать добытчиков
+${
+  quick
+    ? ''
+    : `КОНСТРУКЦИЯ (design) для следующих партий: только из каталога, в пределах слотов, массы, энергии и отдачи шасси; null — если менять не нужно. Подбирай её против замеченных моделей противника.
+ПРОИЗВОДСТВО (actions): кроме тебя, никто ничего не закажет. Завод сам собирает партии текущей модели, пока хватает ресурсов. Добытчиков он собирает вместо боевых машин: +1 добытчик — больше металла, но позже следующая машина. Электростанция нужна, когда энергии базы не хватает. Здания строят добытчики и в это время не добывают. Пустой список — если заказывать нечего.
+`
+}Туман войны: ты знаешь только то, что видят твои машины и здания.
+
+Ответ — только JSON, поля в этом порядке:
+{"check":"каждое правило игрока по очереди, ни одного не пропуская: действует, ждём условия или уже исполнено — с числом из сводки; кратко, до 35 слов","armyRule":"наименьший номер среди правил об армии, чьё условие выполнено сейчас, и что оно велит; по нему ставь stance; 0 — таких нет",${
+    quick ? '' : '"strategy":"твой замысел на ближайшие минуты: чего добиваемся и при каком условии переходим к следующему этапу, до 20 слов",'
+  }"report":"игроку: что ты решил и почему, до 25 слов",${
+    quick ? '' : '"design":{"name":"...","chassis":"id","modules":["id",...],"role":"frontline|skirmisher|artillery|anti_armor|balanced"} или null,'
+  }"plan":{"stance":"...","engagementRange":"...","targetPriority":"...","retreatHpThreshold":0,"guardHarvesters":false,"summary":"суть плана до 10 слов"}${
+    quick
+      ? ''
+      : ',"actions":[{"type":"build_harvester","count":1} | {"type":"build_power_plant","workers":1} | {"type":"build_factory","workers":1} | {"type":"build","building":"turret","where":"base|forward|north|center|south"} | {"type":"set_batch_size","size":3} | {"type":"set_component_reserve","amount":200} | {"type":"set_production","paused":false}]'
+  }}`;
+}
+
+/** Enemy models without their names: the opponent's commander made those up and could hide an order in one. */
+export function namelessIntel(state: GameState, team: Team, line: (s: { count: number; inSight: number; lastSeenSec: number }) => string): string {
+  return state
+    .observedEnemyDesigns(team)
+    .slice(0, 4)
+    .map(s => `${s.design.chassisId} [${s.design.modules.join(', ')}] ×${s.count}, ${line(s)}`)
+    .join('; ');
+}
+
+function forcesLine(f: JournalForces): string {
+  return `боевых ${f.army}, добытчиков ${f.harvesters}, металл ${f.metal}, построено ${f.built}, потеряно ${f.lost}, уничтожено ${f.kills}, штабы ${f.hq}%/${f.enemyHq}%`;
+}
+
+export function arenaUserPrompt(state: GameState, team: Team, m: CommanderMemory, prompt: string, trigger: string | null): string {
+  const t = state.teams[team];
+  const now = state.gameTime;
+  const advance = advancePct(state, team);
+  const a = state.armySummary(team);
+  const enemyArmy = state.enemyIntel(team).radar
+    ? `радар: всего ${state.enemyIntel(team).radar!.total} боевых машин, в поле зрения ${state.enemyIntel(team).visible}`
+    : enemyArmyLine(state, team);
+  return [
+    `ВРЕМЯ БОЯ: ${clock(now)} (${Math.round(now)} с)`,
+    ...(trigger ? [`ТОЛЬКО ЧТО: ${trigger}`] : []),
+    `ТВОЯ АРМИЯ СЕЙЧАС: ${a.combatUnits} боевых машин, средняя прочность ${a.avgHpPct}%${advance === null ? '' : `, передовая прошла ${advance}% пути до вражеского штаба`}`,
+    `ПОСТРОЕНО ЗА БОЙ: ${m.built.total} боевых машин${m.built.byChassis.length ? ` (${m.built.byChassis.map(([c, n]) => `${c} ×${n}`).join(', ')})` : ''}; потеряно ${t.economy.totals.unitsLost}, уничтожено врагов ${t.economy.totals.kills}`,
+    `ТЕКУЩАЯ МОДЕЛЬ: ${describeDesign(t.design)}`,
+    `ТЕКУЩИЙ ПЛАН: ${planLine(t.plan)}`,
+    `ЭКОНОМИКА: ${economyLine(state, team)}`,
+    ...(trigger
+      ? []
+      : [
+          `ЗДАНИЯ НА ПЛОЩАДКАХ: ${padBuildingsLine(state, team)}`,
+          ...(techLine(state, team) ? [`КРИСТАЛЛЫ И ТЕХНОЛОГИИ: ${techLine(state, team)}`] : []),
+          ...orderLines(state, team),
+        ]),
+    `ШТАБЫ: твой ${state.baseHpPct(team)}%, противника ${state.baseHpPct(opposite(team))}%`,
+    `ПРОТИВНИК: ${enemyArmy}`,
+    `ЗАМЕЧЕННЫЕ МОДЕЛИ ПРОТИВНИКА: ${namelessIntel(state, team, s => (s.inSight ? 'в поле зрения' : `видели ${s.lastSeenSec} с назад`)) || 'пока нет'}`,
+    ...(trigger || !m.trend.length ? [] : [`КАК ШЁЛ БОЙ:\n${m.trend.map(x => `- ${clock(x.time)}: ${forcesLine(x.forces)}`).join('\n')}`]),
+    `СОБЫТИЯ В ПОЛЕ ЗРЕНИЯ, от старых к новым:\n${m.history.length ? m.history.map(h => `- ${clock(h.time)} ${h.text}${h.count > 1 ? ` (×${h.count})` : ''}`).join('\n') : '- пока ничего'}`,
+    ...(m.decisions.length ? [`ТВОИ ПРОШЛЫЕ РЕШЕНИЯ:\n${m.decisions.map(d => `- ${clock(d.time)} ${d.report}${d.orders.length ? ` → ${d.orders.join('; ')}` : ''}`).join('\n')}`] : []),
+    ...(m.strategy ? [`ТВОЙ ЗАМЫСЕЛ: ${m.strategy}`] : []),
+    ...(trigger ? [] : [`КАТАЛОГ:\n${compactCatalog()}`]),
+    // the numbers the player's rules speak of, right next to the rules: the model compares them far more reliably there
+    `ЧИСЛА ДЛЯ ПРОВЕРКИ ПРАВИЛ:\n- ПРОШЛО ПОЛНЫХ МИНУТ: ${Math.floor(now / 60)}\n- боевых машин сейчас: ${a.combatUnits}; построено за бой: ${m.built.total}; потеряно: ${t.economy.totals.unitsLost}\n- добытчиков: ${state.harvesterCount(team)} (в начале боя ${m.startHarvesters}), ещё заказано: ${state.harvestersInProduction(team)}\n- stance=${t.plan.stance}, retreatHpThreshold=${t.plan.retreatHpThreshold}`,
+    // What must win goes last, right before the decision: the live model follows that part best
+    prompt
+      ? `СТРАТЕГИЯ ИГРОКА — в силе весь бой, исполни её в этом решении; событие само по себе не повод от неё отступать:\n«${prompt}»\nПронумеруй правила в том порядке, в каком они написаны. Правила о разном (армия и добытчики) исполняй все сразу. Если действующие сейчас правила требуют от армии разного, исполни то, чей номер МЕНЬШЕ: правило 1 главнее правила 2, правило 2 главнее правила 3. Какое из них про атаку, а какое про оборону, неважно.`
+      : 'СТРАТЕГИЯ ИГРОКА: игрок ничего не указал, действуй по собственному замыслу.',
+  ].join('\n');
+}
+
 /** One language of agent prompts; the director picks it by the player's language. */
 export interface PromptSet {
   engineerSystem: string;
   engineerUser(state: GameState, order: string, pending: ProductionProposal | null, team?: Team): string;
   engineerRepair(errors: string[]): string;
-  tacticianSystem(instructions?: string): string;
-  tacticianUser(state: GameState, order: string | null, standingOrders: string[], trigger: string | null, team?: Team, instructions?: string): string;
+  tacticianSystem: string;
+  tacticianUser(state: GameState, order: string | null, standingOrders: string[], trigger: string | null, team?: Team): string;
   commanderSystem(team: Team, vsAI: boolean, instructions?: string): string;
   commanderUser(state: GameState, team: Team, instructions?: string): string;
   replanSystem(team: Team, vsAI: boolean, instructions?: string): string;
   replanUser(state: GameState, team: Team, trigger: string, instructions?: string): string;
+  /** the commander who runs a player's side in the arena; `quick` — a plan-only answer to battle events */
+  arenaSystem(quick: boolean): string;
+  arenaUser(state: GameState, team: Team, memory: CommanderMemory, prompt: string, trigger: string | null): string;
 }
 
 export const PROMPTS_RU: PromptSet = {
   engineerSystem: ENGINEER_SYSTEM,
   engineerUser: engineerUserPrompt,
   engineerRepair: engineerRepairPrompt,
-  tacticianSystem,
+  tacticianSystem: TACTICIAN_SYSTEM,
   tacticianUser: tacticianUserPrompt,
   commanderSystem,
   commanderUser: commanderUserPrompt,
   replanSystem: commanderReplanSystem,
   replanUser: commanderReplanPrompt,
+  arenaSystem,
+  arenaUser: arenaUserPrompt,
 };
