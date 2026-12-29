@@ -84,7 +84,7 @@ export class AIDirector {
   public pendingProposal: ProductionProposal | null = null;
   public lastTactical: TacticalDecision | null = null;
   public standingOrders: string[] = [];
-  /** Custom instructions per AI commander (the teal one in AI-vs-AI), added to its system prompts */
+  /** Instructions given before the match, per side: to the teal commander in AI-vs-AI, to the player's own tactician in the arena */
   public commanderInstructions: Record<Team, string> = { player: '', enemy: '' };
   /** Outcomes of this match's LLM calls (counts and kinds only) for the match-end analytics */
   public readonly llmStats = new LLMMatchStats();
@@ -99,6 +99,8 @@ export class AIDirector {
   /** Event watermark per side: significant events counted so far, and the last event id already handled */
   private seenSignificant = { player: 0, enemy: 0 };
   private handledEventId: Record<Team, number> = { player: 0, enemy: 0 };
+  /** arena: the tactician has turned the instructions into the first plan */
+  private briefed = false;
   private macroTimer = 0;
   private generation = 0;
 
@@ -122,7 +124,8 @@ export class AIDirector {
   }
 
   get connection(): LLMConnection {
-    return { provider: this.settings.provider, apiKey: this.settings.apiKey, model: this.settings.model, baseUrl: this.settings.baseUrl };
+    const { provider, apiKey, model, baseUrl, routing } = this.settings;
+    return { provider, apiKey, model, baseUrl, routing };
   }
 
   /** Prompts in the player's language. */
@@ -144,6 +147,7 @@ export class AIDirector {
     this.pendingProposal = null;
     this.lastTactical = null;
     this.standingOrders = [];
+    this.briefed = false;
     this.heartbeat.reset();
     this.replanCooldown.reset();
     this.orderCooldown.reset();
@@ -158,7 +162,15 @@ export class AIDirector {
   update(state: GameState, dt: number) {
     if (state.isPaused || state.gameOver) return;
 
-    if (this.mode === 'arena') return this.updateTactician(state);
+    if (this.mode === 'arena') {
+      // instructions given before the fight set the first plan at once, not at the first battle event
+      const instructions = this.commanderInstructions[this.humanTeam];
+      if (instructions && !this.briefed && !this.busy.tactician) {
+        this.briefed = true;
+        void this.runTactical(state, instructions, null);
+      }
+      return this.updateTactician(state);
+    }
 
     // Baseline game AI for the opponent's economy (runs regardless of LLM availability)
     const spectator = this.mode === 'spectator';
@@ -525,6 +537,7 @@ export class AIDirector {
     if (!text) return null;
     const refusal = this.orderRefusal('tactician');
     if (refusal) return refusal;
+    this.briefed = true; // an order in battle outranks them; they stay in every prompt
     this.standingOrders = [...this.standingOrders, text].slice(-3);
     return this.runTactical(state, text, null);
   }
@@ -538,12 +551,14 @@ export class AIDirector {
     this.events.changed();
     const gen = this.generation;
     const prev = state.teams[this.humanTeam].plan;
+    const instructions = this.commanderInstructions[this.humanTeam];
     const { res, coins, error, noCoins } = await this.callAgent(
       'player',
       'tactical',
       BUDGET.tactician,
-      this.prompts.tacticianSystem,
-      this.prompts.tacticianUser(state, order, this.standingOrders, trigger, this.humanTeam),
+      // once there are orders in battle, the instructions step back to a line of the report
+      this.prompts.tacticianSystem(this.standingOrders.length ? '' : instructions),
+      this.prompts.tacticianUser(state, order, this.standingOrders, trigger, this.humanTeam, instructions),
     );
     if (gen !== this.generation) return null;
     this.busy.tactician = false;

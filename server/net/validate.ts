@@ -94,6 +94,8 @@ function settings(v: unknown): Partial<PlayerSettings> | null {
   return Object.keys(out).length ? out : null;
 }
 
+const instructions = (v: unknown): string | undefined => text(v, COMMANDER_INSTRUCTIONS_MAX) || undefined;
+
 export function parseClientMessage(data: string): ClientMessage | null {
   let m: unknown;
   try {
@@ -117,7 +119,7 @@ export function parseClientMessage(data: string): ClientMessage | null {
     case 'start': {
       const n = level(m.level);
       if (n === null || !oneOf(m.mode, ['human', 'spectator'] as const)) return null;
-      return { t: 'start', mode: m.mode, level: n, instructions: text(m.instructions, COMMANDER_INSTRUCTIONS_MAX) ?? undefined };
+      return { t: 'start', mode: m.mode, level: n, instructions: instructions(m.instructions) };
     }
     case 'pause':
       return typeof m.paused === 'boolean' ? { t: 'pause', paused: m.paused } : null;
@@ -156,16 +158,18 @@ export function parseClientMessage(data: string): ClientMessage | null {
     }
     case 'join': {
       const code = typeof m.code === 'string' ? m.code.trim().toUpperCase() : '';
-      return code.length === ROOM_CODE_LENGTH && /^[A-Z0-9]+$/.test(code) ? { t: 'join', code } : { t: 'join', code: '' };
+      const known = code.length === ROOM_CODE_LENGTH && /^[A-Z0-9]+$/.test(code);
+      return { t: 'join', code: known ? code : '', instructions: instructions(m.instructions) };
     }
+    case 'queue':
+    case 'room':
+      return { t: m.t, instructions: instructions(m.instructions) };
     case 'restart':
     case 'leave':
     case 'confirm':
     case 'cancel':
     case 'trial':
     case 'revert':
-    case 'queue':
-    case 'room':
     case 'leaveLobby':
     case 'surrender':
       return { t: m.t };

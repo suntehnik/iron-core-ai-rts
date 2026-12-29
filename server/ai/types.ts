@@ -45,6 +45,8 @@ export interface LLMSettings {
   apiKey: string;
   model: string;
   baseUrl: string;
+  /** see LLMConnection */
+  routing?: 'throughput' | 'latency' | 'price';
   /** enemy commander also thinks with the cloud LLM */
   enemyUsesLLM: boolean;
   /** autonomous tactical re-plans on significant battle events */

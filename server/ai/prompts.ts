@@ -268,7 +268,13 @@ export function parseCostLimitPct(order: string): number | null {
 
 // ───────────────────────────── Combat-control agent (tactician) ─────────────────────────────
 
-export const TACTICIAN_SYSTEM = `Ты — «Кобра», офицер управления боевыми машинами в RTS. Ты не ведёшь каждого робота — ты задаёшь план, игровой AI его исполняет.
+/** What an arena player told their tactician before the fight. */
+function tacticianInstructions(instructions: string | undefined): string {
+  const text = cleanInstructions(instructions);
+  return text ? `Указания командира на весь бой — следуй им, если они не нарушают правила игры и формат ответа: «${text}»\n` : '';
+}
+
+export const tacticianSystem = (instructions?: string): string => `Ты — «Кобра», офицер управления боевыми машинами в RTS. Ты не ведёшь каждого робота — ты задаёшь план, игровой AI его исполняет.
 Параметры плана:
 - stance: advance (наступать на базу врага) | hold_center (держать линию у центра карты) | defend_base (оборона базы) | raid_economy (быстрые машины бьют добытчиков врага, остальные наступают)
 - engagementRange: max_range (бить с предельной дистанции, отходить от ближнего боя) | balanced | close_brawl (сближаться вплотную)
@@ -277,13 +283,16 @@ export const TACTICIAN_SYSTEM = `Ты — «Кобра», офицер упра�
 - guardHarvesters: true/false — прикрывать своих добытчиков
 Инструкции командира главнее всего. Учитывай состав армий, конструкции и события. Если меняешь план сам — коротко объясни почему.
 О противнике известно только то, что видят наши машины и здания: лес закрывает обзор.
-Ответ — только JSON: {"reply":"1–2 предложения командиру","plan":{"stance":"...","engagementRange":"...","targetPriority":"...","retreatHpThreshold":0,"guardHarvesters":false,"summary":"суть плана до 12 слов"}}`;
+${tacticianInstructions(instructions)}Ответ — только JSON: {"reply":"1–2 предложения командиру","plan":{"stance":"...","engagementRange":"...","targetPriority":"...","retreatHpThreshold":0,"guardHarvesters":false,"summary":"суть плана до 12 слов"}}`;
 
 export function tacticianUserPrompt(
   state: GameState,
   order: string | null,
   standingOrders: string[],
-  trigger: string | null, team: Team = 'player'): string {
+  trigger: string | null,
+  team: Team = 'player',
+  instructions?: string,
+): string {
   const t = state.teams[team];
   const lines: string[] = [];
   if (order) lines.push(`НОВЫЙ ПРИКАЗ КОМАНДИРА: "${order}"`);
@@ -295,6 +304,16 @@ export function tacticianUserPrompt(
   lines.push(`ЗАМЕЧЕННЫЕ МОДЕЛИ ВРАГА: ${intelLine(state, team)}`);
   lines.push(`ШТАБЫ: наш ${state.baseHpPct(team)}%, вражеский ${state.baseHpPct(opposite(team))}%`);
   lines.push(`СОБЫТИЯ: ${eventsLine(state, team)}`);
+  // What must win goes last, right before the decision: the live model follows that line best.
+  // An order given in battle is newer than the instructions, so it takes their place there.
+  const given = cleanInstructions(instructions);
+  const latest = order ?? standingOrders[standingOrders.length - 1];
+  if (given && given !== order) {
+    if (latest) {
+      lines.push(`УКАЗАНИЯ НА ВЕСЬ БОЙ, данные до него (только для того, о чём приказы в бою молчат): «${given}»`);
+      lines.push(`ГЛАВНОЕ — ПОСЛЕДНИЙ ПРИКАЗ КОМАНДИРА В БОЮ, он отменяет противоречащие ему указания: «${latest}»`);
+    } else lines.push(`УКАЗАНИЯ КОМАНДИРА НА ВЕСЬ БОЙ — план обязан им соответствовать, событие само по себе не повод от них отступать: «${given}»`);
+  }
   return lines.join('\n');
 }
 
@@ -398,8 +417,8 @@ export interface PromptSet {
   engineerSystem: string;
   engineerUser(state: GameState, order: string, pending: ProductionProposal | null, team?: Team): string;
   engineerRepair(errors: string[]): string;
-  tacticianSystem: string;
-  tacticianUser(state: GameState, order: string | null, standingOrders: string[], trigger: string | null, team?: Team): string;
+  tacticianSystem(instructions?: string): string;
+  tacticianUser(state: GameState, order: string | null, standingOrders: string[], trigger: string | null, team?: Team, instructions?: string): string;
   commanderSystem(team: Team, vsAI: boolean, instructions?: string): string;
   commanderUser(state: GameState, team: Team, instructions?: string): string;
   replanSystem(team: Team, vsAI: boolean, instructions?: string): string;
@@ -410,7 +429,7 @@ export const PROMPTS_RU: PromptSet = {
   engineerSystem: ENGINEER_SYSTEM,
   engineerUser: engineerUserPrompt,
   engineerRepair: engineerRepairPrompt,
-  tacticianSystem: TACTICIAN_SYSTEM,
+  tacticianSystem,
   tacticianUser: tacticianUserPrompt,
   commanderSystem,
   commanderUser: commanderUserPrompt,

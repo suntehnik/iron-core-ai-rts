@@ -35,6 +35,8 @@ export interface MatchPlayer {
   lang: Lang;
   settings: PlayerSettings;
   wallet: Wallet;
+  /** arena: orders for their own tactician, given before the fight */
+  instructions?: string;
 }
 
 /** The connection of a seat's player; null while they are away. */
@@ -179,6 +181,7 @@ export class Match {
     seat.director.billing.onWarning = text => this.notify(seat, text, 'warn');
     seat.director.setMode(this.mode);
     if (this.mode === 'spectator') seat.director.setCommanderInstructions('player', this.instructions);
+    if (this.mode === 'arena') seat.director.setCommanderInstructions(team, player.instructions ?? '');
     return seat;
   }
 

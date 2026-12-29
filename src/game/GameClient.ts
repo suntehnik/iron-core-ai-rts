@@ -27,6 +27,7 @@ const TOKEN_KEY = 'ironcore_token';
 const LANGUAGE_KEY = 'ironcore_lang';
 const MUTED_KEY = 'ironcore_muted';
 const ALLY_INSTRUCTIONS_KEY = 'ironcore_ally_instructions_v1';
+const ARENA_INSTRUCTIONS_KEY = 'ironcore_arena_instructions_v1';
 /** Saved by the version that ran in the browser alone: progress moves to the account, the rest is deleted. */
 const OLD_CAMPAIGN_KEY = 'ironcore_campaign_v1';
 const OLD_KEYS = [OLD_CAMPAIGN_KEY, 'ironcore_settings_v2', 'ironcore_test_wallet_v1'];
@@ -99,6 +100,8 @@ export class GameClient {
   muted = storage.get(MUTED_KEY) === '1';
   /** Optional orders for the teal commander in AI vs AI, kept between visits */
   allyInstructions = storage.get(ALLY_INSTRUCTIONS_KEY) ?? '';
+  /** Optional orders the player's own tactician gets for every arena fight, kept between visits */
+  arenaInstructions = storage.get(ARENA_INSTRUCTIONS_KEY) ?? '';
   voice = { listening: false, transcript: '', speaking: false, supported: voiceService.isSupported(), error: '' };
 
   private socket: Socket | null = null;
@@ -347,19 +350,19 @@ export class GameClient {
   findOpponent() {
     sounds.playClick();
     analytics.track('arena_lobby', { action: 'queue' });
-    this.send({ t: 'queue' });
+    this.send({ t: 'queue', instructions: this.arenaInstructions });
   }
 
   createRoom() {
     sounds.playClick();
     analytics.track('arena_lobby', { action: 'room' });
-    this.send({ t: 'room' });
+    this.send({ t: 'room', instructions: this.arenaInstructions });
   }
 
   joinRoom(code: string) {
     sounds.playClick();
     analytics.track('arena_lobby', { action: 'join' });
-    this.send({ t: 'join', code });
+    this.send({ t: 'join', code, instructions: this.arenaInstructions });
   }
 
   leaveLobby() {
@@ -408,6 +411,12 @@ export class GameClient {
   setAllyInstructions(text: string) {
     this.allyInstructions = text.slice(0, COMMANDER_INSTRUCTIONS_MAX);
     storage.set(ALLY_INSTRUCTIONS_KEY, this.allyInstructions);
+    this.bump();
+  }
+
+  setArenaInstructions(text: string) {
+    this.arenaInstructions = text.slice(0, COMMANDER_INSTRUCTIONS_MAX);
+    storage.set(ARENA_INSTRUCTIONS_KEY, this.arenaInstructions);
     this.bump();
   }
 

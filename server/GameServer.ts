@@ -29,6 +29,8 @@ interface Client {
   viewer: Viewer;
   match: Match | null;
   seat: Seat | null;
+  /** for their tactician in the arena fight they are looking for */
+  arenaInstructions?: string;
   rate: RateLimit;
   strikes: number;
 }
@@ -229,7 +231,7 @@ export class GameServer {
 
   private startArena(a: Client, b: Client) {
     const pair = randomInt(2) ? [a, b] : [b, a];
-    this.launch(new Match({ mode: 'arena', players: pair.map(c => this.player(c)), llm: this.llm, onEnd: (m, r) => this.ended(m, r) }), pair);
+    this.launch(new Match({ mode: 'arena', players: pair.map(c => ({ ...this.player(c), instructions: c.arenaInstructions })), llm: this.llm, onEnd: (m, r) => this.ended(m, r) }), pair);
   }
 
   private launch(match: Match, clients: Client[]) {
@@ -360,10 +362,13 @@ export class GameServer {
         return this.preview(c, Math.min(level, this.store.account(accountId)!.unlocked));
       }
       case 'queue':
+        c.arenaInstructions = msg.instructions;
         return this.joinQueue(c);
       case 'room':
+        c.arenaInstructions = msg.instructions;
         return this.openRoom(c);
       case 'join':
+        c.arenaInstructions = msg.instructions;
         return this.joinRoom(c, msg.code);
       case 'leaveLobby':
         return this.leaveLobby(c);

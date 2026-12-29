@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Coins, Eye, Flag, Lock, Maximize, MessageSquarePlus, Mic, Minimize, Play, Settings, Swords, Wrench } from 'lucide-react';
-import { COMMANDER_INSTRUCTIONS_MAX } from '../../shared/protocol';
+import { Coins, Eye, Flag, Lock, Maximize, Mic, Minimize, Play, Settings, Swords, Wrench } from 'lucide-react';
+import { InstructionsField } from './InstructionsField';
 import { GameClient } from '../game/GameClient';
 import { ArenaPanel } from './ArenaPanel';
 import { CoinShop } from './CoinShop';
@@ -14,7 +14,6 @@ import { enemyEdge, levelDescription, levelName } from '../game/levelText';
 
 export const BriefingOverlay: React.FC<{ ctrl: GameClient; onOpenSettings: () => void }> = ({ ctrl, onOpenSettings }) => {
   const [shopOpen, setShopOpen] = useState(false);
-  const [instructionsOpen, setInstructionsOpen] = useState(!!ctrl.allyInstructions);
   // Short screens (a phone in landscape): no tutorial cards, both modes side by side, so nothing hides below the edge
   const compact = useCompactHud();
   // Phone in the browser: two columns — the game and the AI on the left, the level and the modes on the right
@@ -106,38 +105,18 @@ export const BriefingOverlay: React.FC<{ ctrl: GameClient; onOpenSettings: () =>
     </div>
   );
 
-  const instructions = instructionsOpen ? (
-    <div className="mt-1.5 rounded-lg bg-slate-800/60 border border-teal-400/20 p-2">
-      <label htmlFor="ally-instructions" className="flex items-center gap-1.5 text-[11px] font-semibold text-teal-200">
-        <CommanderPortrait team="player" size={18} /> {t('brief.ordersTitle')}
-        <span className="font-normal text-slate-400">{t('brief.optional')}</span>
-      </label>
-      <textarea
-        id="ally-instructions"
-        rows={compact ? 2 : 3}
-        maxLength={COMMANDER_INSTRUCTIONS_MAX}
-        value={ctrl.allyInstructions}
-        onChange={e => ctrl.setAllyInstructions(e.target.value)}
-        placeholder={t('brief.ordersPlaceholder')}
-        className="mt-1.5 w-full resize-none rounded-md bg-slate-900/80 border border-white/10 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-teal-400/60 phone:text-sm"
-      />
-      <div className="flex justify-between gap-2 text-[10px] text-slate-400">
-        <span>
-          {t('brief.ordersHint', { teal: commanderName('player'), rusty: commanderName('enemy') })}
-        </span>
-        <span className="tabular-nums shrink-0">
-          {ctrl.allyInstructions.length}/{COMMANDER_INSTRUCTIONS_MAX}
-        </span>
-      </div>
-    </div>
-  ) : (
-    <button
-      type="button"
-      onClick={() => setInstructionsOpen(true)}
-      className="mt-1.5 flex items-center gap-1 text-[11px] text-teal-300 hover:text-teal-200 phone:min-h-[40px] phone:text-xs"
-    >
-      <MessageSquarePlus className="w-3.5 h-3.5" /> {t('brief.giveOrders')}
-    </button>
+  const instructions = (
+    <InstructionsField
+      id="ally-instructions"
+      value={ctrl.allyInstructions}
+      onChange={text => ctrl.setAllyInstructions(text)}
+      icon={<CommanderPortrait team="player" size={18} />}
+      open={t('brief.giveOrders')}
+      title={t('brief.ordersTitle')}
+      placeholder={t('brief.ordersPlaceholder')}
+      hint={t('brief.ordersHint', { teal: commanderName('player'), rusty: commanderName('enemy') })}
+      compact={compact}
+    />
   );
 
   if (phone) {

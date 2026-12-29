@@ -15,7 +15,7 @@ export const PROTOCOL_VERSION = 1;
 export const WS_PATH = '/ws';
 /** Longest order to an agent, characters. */
 export const ORDER_MAX = 500;
-/** Longest standing instructions for the teal commander in AI vs AI. */
+/** Longest instructions given before a match: to the teal commander in AI vs AI, to the own tactician in the arena. */
 export const COMMANDER_INSTRUCTIONS_MAX = 500;
 export const NICKNAME_MAX = 16;
 export const ROOM_CODE_LENGTH = 5;
@@ -370,8 +370,9 @@ export type ClientMessage =
   | { t: 'nickname'; nickname: string }
   /** `purchaseId` makes a repeated request (a lost answer) count once */
   | { t: 'buy'; pack: CoinPackId; purchaseId: string }
-  | { t: 'queue' }
-  | { t: 'room' }
-  | { t: 'join'; code: string }
+  /** `instructions` are for the player's own tactician; the opponent never sees them */
+  | { t: 'queue'; instructions?: string }
+  | { t: 'room'; instructions?: string }
+  | { t: 'join'; code: string; instructions?: string }
   | { t: 'leaveLobby' }
   | { t: 'surrender' };

@@ -21,13 +21,14 @@ function director(settings: LLMSettings, chat: ChatMessage[] = []) {
 
 /** Mock OpenAI-compatible server: replies with `reply()` as the model's JSON after `delayMs`, records the prompts. */
 function mockLLM(reply: () => unknown, delayMs = 0) {
-  const prompts: { system: string; user: string }[] = [];
+  const prompts: { system: string; user: string; body: Record<string, unknown> }[] = [];
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', c => (raw += c));
     req.on('end', () => {
-      const messages = (JSON.parse(raw || '{}').messages ?? []) as { role: string; content: string }[];
-      prompts.push({ system: messages.find(m => m.role === 'system')?.content ?? '', user: messages.find(m => m.role === 'user')?.content ?? '' });
+      const body = JSON.parse(raw || '{}');
+      const messages = (body.messages ?? []) as { role: string; content: string }[];
+      prompts.push({ system: messages.find(m => m.role === 'system')?.content ?? '', user: messages.find(m => m.role === 'user')?.content ?? '', body });
       setTimeout(() => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ model: 'mock', choices: [{ message: { content: JSON.stringify(reply()) } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }));
@@ -483,4 +484,113 @@ describe('custom instructions for the teal commander (AI vs AI)', () => {
     expect(given(reopened)).toEqual({ player: orders, enemy: '' });
     vi.unstubAllGlobals();
   });
+});
+
+describe('orders for the own tactician in the arena', () => {
+  const mine = 'Держи центр, бей издалека, добытчиков прикрывай';
+
+  /** Two players meet; `a` has given orders before the fight. */
+  async function fight(table: Table, orders: string) {
+    const box = new Map<string, string>();
+    const a = await table.join(box);
+    a.setArenaInstructions(orders);
+    const b = await table.join();
+    a.findOpponent();
+    b.findOpponent();
+    return { a, b, box, own: table.seat(a), other: table.seat(b) };
+  }
+
+  it('set the first plan, stay in every prompt of that side only and never reach the opponent', async () => {
+    const mock = mockLLM(() => ({ reply: 'Есть', plan: { stance: 'hold_center', engagementRange: 'max_range', guardHarvesters: true } }));
+    const settings = await mock.start();
+    try {
+      const table = new Table({ provider: 'custom', model: 'mock', baseUrl: settings.baseUrl, apiKey: '' });
+      const { a, b, own, other } = await fight(table, mine);
+      const { state } = table.match(a);
+      const idle = () => vi.waitFor(() => expect(own.director.busy.tactician || other.director.busy.tactician).toBe(false));
+      table.run(0.2);
+      await vi.waitFor(() => expect(state.teams[own.team].plan.engagementRange).toBe('max_range'));
+      await idle();
+      expect(mock.prompts).toHaveLength(1); // one first plan, and nothing for the player who gave no orders
+
+      for (const seat of [own, other]) state.pushEvent(seat.team, 'base_attack', 'Противник атакует командный центр!', true);
+      table.run(12);
+      await vi.waitFor(() => expect(mock.prompts.length).toBeGreaterThanOrEqual(3));
+      await idle();
+      const with_ = mock.prompts.filter(p => p.system.includes(mine) && p.user.includes(mine));
+      const without = mock.prompts.filter(p => !p.system.includes(mine) && !p.user.includes(mine));
+      expect(with_.length).toBeGreaterThanOrEqual(2);
+      expect(without.length).toBeGreaterThanOrEqual(1);
+      expect(with_.length + without.length).toBe(mock.prompts.length);
+      const review = with_[with_.length - 1];
+      expect(review.system.indexOf(mine)).toBeLessThan(review.system.indexOf('Ответ — только JSON'));
+      expect(review.user.split('\n').pop()).toContain(mine);
+      expect(table.received(b).join('\n')).not.toContain(mine);
+    } finally {
+      mock.server.close();
+    }
+  });
+
+  it.each(LANGS)('are in the prompts of each language (%s) and give way to orders in battle', async lang => {
+    const mock = mockLLM(() => ({ reply: 'ok', plan: { stance: 'advance' } }));
+    const settings = await mock.start();
+    setLanguage(lang);
+    try {
+      const d = director(settings);
+      d.setMode('arena');
+      d.setCommanderInstructions('player', mine);
+      const s = new GameState();
+      await d.sendTacticalOrder(s, 'Атакуй!');
+      d.update(s, 0.1); // the player has already spoken: the older instructions do not start a plan over it
+      expect(d.busy.tactician).toBe(false);
+      expect(mock.prompts).toHaveLength(1);
+      expect(mock.prompts[0].system).not.toContain(mine);
+      expect(mock.prompts[0].user.split('\n')[0]).toContain('Атакуй!');
+      // the live model kept to the older instructions while they stood last
+      expect(mock.prompts[0].user).toContain(mine);
+      expect(mock.prompts[0].user.split('\n').pop()).toContain('Атакуй!');
+      expect(mock.prompts[0].user.split('\n').pop()).not.toContain(mine);
+    } finally {
+      setLanguage('ru');
+      mock.server.close();
+    }
+  });
+
+  it('work without a model, are kept between visits, go with every way into a fight and do not touch the campaign', async () => {
+    const table = new Table();
+    const { a, own, box } = await fight(table, mine);
+    table.run(0.2);
+    await vi.waitFor(() => expect(own.director.lastTactical).not.toBeNull());
+    expect(table.match(a).state.teams[own.team].plan).toMatchObject({ stance: 'hold_center', engagementRange: 'max_range' });
+
+    const back = await table.join(box);
+    expect(back.arenaInstructions).toBe(mine);
+    back.surrender();
+    back.leaveMatch();
+    back.start('human');
+    expect(table.seat(back).director.commanderInstructions).toEqual({ player: '', enemy: '' });
+    back.leaveMatch();
+
+    const guest = await table.join();
+    guest.setArenaInstructions('Рейды по добытчикам врага');
+    back.createRoom();
+    const lobby = back.lobby;
+    guest.joinRoom(lobby.state === 'room' ? lobby.code : '');
+    for (const [c, text] of [[back, mine], [guest, 'Рейды по добытчикам врага']] as const) {
+      const seat = table.seat(c);
+      expect(seat.director.commanderInstructions[seat.team]).toBe(text);
+    }
+    vi.unstubAllGlobals();
+  });
+});
+
+it('the agents pass the preferred kind of OpenRouter provider on to the model call', async () => {
+  const mock = mockLLM(() => ({ reply: 'ok', plan: { stance: 'advance' } }));
+  const settings = await mock.start();
+  try {
+    await director({ ...settings, provider: 'openrouter', apiKey: 'k', model: 'qwen/qwen4-35b-a3b', routing: 'throughput' }).sendTacticalOrder(new GameState(), 'Атакуй!');
+    expect(mock.prompts[0].body).toMatchObject({ provider: { sort: 'throughput' }, reasoning: { enabled: false } });
+  } finally {
+    mock.server.close();
+  }
 });

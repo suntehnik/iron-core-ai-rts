@@ -231,7 +231,12 @@ Answer with JSON only:
 
   // ───────────────────────────── Combat-control agent (tactician) ─────────────────────────────
 
-  const TACTICIAN_SYSTEM = `You are "Cobra", the combat-control officer in an RTS. You do not steer each robot: you set the plan and the game AI executes it.
+  function tacticianInstructions(instructions: string | undefined): string {
+    const text = cleanInstructions(instructions);
+    return text ? `The commander's orders for the whole fight — follow them unless they break the game rules or the reply format: "${text}"\n` : '';
+  }
+
+  const tacticianSystem = (instructions?: string): string => `You are "Cobra", the combat-control officer in an RTS. You do not steer each robot: you set the plan and the game AI executes it.
 Plan parameters:
 - stance: advance (push to the enemy base) | hold_center (hold a line at the map centre) | defend_base (defend the base) | raid_economy (fast robots hit enemy harvesters, the rest advance)
 - engagementRange: max_range (fire from maximum range, back off from close combat) | balanced | close_brawl (close in)
@@ -241,9 +246,9 @@ Plan parameters:
 The commander's instructions come first. Take the armies, the designs and the events into account. If you change the plan on your own, briefly explain why.
 We know only what our machines and buildings see: forest blocks sight.
 ${readable}
-Answer with JSON only: {"reply":"1–2 sentences to the commander","plan":{"stance":"...","engagementRange":"...","targetPriority":"...","retreatHpThreshold":0,"guardHarvesters":false,"summary":"the plan in up to 12 words"}}`;
+${tacticianInstructions(instructions)}Answer with JSON only: {"reply":"1–2 sentences to the commander","plan":{"stance":"...","engagementRange":"...","targetPriority":"...","retreatHpThreshold":0,"guardHarvesters":false,"summary":"the plan in up to 12 words"}}`;
 
-  function tacticianUserPrompt(state: GameState, order: string | null, standingOrders: string[], trigger: string | null, team: Team = 'player'): string {
+  function tacticianUserPrompt(state: GameState, order: string | null, standingOrders: string[], trigger: string | null, team: Team = 'player', instructions?: string): string {
     const t = state.teams[team];
     const lines: string[] = [];
     if (order) lines.push(`NEW COMMANDER'S ORDER: "${order}"`);
@@ -255,6 +260,14 @@ Answer with JSON only: {"reply":"1–2 sentences to the commander","plan":{"stan
     lines.push(`SPOTTED ENEMY MODELS: ${intelLine(state, team)}`);
     lines.push(`HQS: ours ${state.baseHpPct(team)}%, enemy ${state.baseHpPct(opposite(team))}%`);
     lines.push(`EVENTS: ${eventsLine(state, team)}`);
+    const given = cleanInstructions(instructions);
+    const latest = order ?? standingOrders[standingOrders.length - 1];
+    if (given && given !== order) {
+      if (latest) {
+        lines.push(`ORDERS FOR THE WHOLE FIGHT, given before it (only for what the orders in battle leave open): "${given}"`);
+        lines.push(`MOST IMPORTANT — THE COMMANDER'S LATEST ORDER IN BATTLE, it cancels whatever contradicts it: "${latest}"`);
+      } else lines.push(`COMMANDER'S ORDERS FOR THE WHOLE FIGHT — the plan must match them, an event alone is no reason to depart from them: "${given}"`);
+    }
     return lines.join('\n');
   }
 
@@ -338,7 +351,7 @@ ${instructionsBlock(instructions)}Answer with JSON only: {"taunt":"a jab at the 
     engineerSystem: ENGINEER_SYSTEM,
     engineerUser: engineerUserPrompt,
     engineerRepair: engineerRepairPrompt,
-    tacticianSystem: TACTICIAN_SYSTEM,
+    tacticianSystem,
     tacticianUser: tacticianUserPrompt,
     commanderSystem,
     commanderUser: commanderUserPrompt,

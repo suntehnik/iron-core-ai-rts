@@ -7,7 +7,7 @@ import { parseClientMessage } from '../server/net/validate';
 import { Store } from '../server/store/Store';
 import { COINS } from '../shared/config/coins';
 import { setLanguage } from '../shared/i18n';
-import { ORDER_MAX } from '../shared/protocol';
+import { COMMANDER_INSTRUCTIONS_MAX, ORDER_MAX } from '../shared/protocol';
 import { RECONNECT_GRACE_SEC } from '../server/game/Match';
 import { serverUrl } from '../src/net/socket';
 import { Table } from './harness';
@@ -323,6 +323,8 @@ describe('what a client may send', () => {
     const order = parseClientMessage(JSON.stringify({ t: 'order', agent: 'engineer', input: 'voice', text: 'я'.repeat(9000) + '\u0000', seconds: 1e9 }));
     expect(order).toMatchObject({ seconds: 60 });
     expect((order as { text: string }).text).toHaveLength(ORDER_MAX);
+    expect((parseClientMessage(JSON.stringify({ t: 'queue', instructions: 'я'.repeat(9000) })) as { instructions: string }).instructions).toHaveLength(COMMANDER_INSTRUCTIONS_MAX);
+    expect(parseClientMessage('{"t":"room","instructions":{"a":1}}')).toEqual({ t: 'room' });
     expect(parseClientMessage(JSON.stringify({ t: 'economy', action: { type: 'build_harvester', count: 1e9, team: 'enemy' } }))).toEqual({ t: 'economy', action: { type: 'build_harvester', count: 8 } });
     expect(parseClientMessage(JSON.stringify({ t: 'settings', settings: { matchCoinLimit: 1e9, model: 'x' } }))).toEqual({ t: 'settings', settings: { matchCoinLimit: COINS.MAX_MATCH_LIMIT } });
   });

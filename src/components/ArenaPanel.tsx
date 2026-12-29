@@ -4,6 +4,8 @@ import { NICKNAME_MAX, ROOM_CODE_LENGTH } from '../../shared/protocol';
 import { t } from '../../shared/i18n';
 import { GameClient } from '../game/GameClient';
 import { fullscreenOnFirstPlay } from './device';
+import { InstructionsField } from './InstructionsField';
+import { TacticianPortrait } from './Portraits';
 import { cx } from './ui';
 
 const SECONDARY = 'rounded-lg bg-slate-700 hover:bg-slate-600 disabled:opacity-40 px-2.5 py-1.5 font-semibold phone:min-h-[40px]';
@@ -39,6 +41,18 @@ export const ArenaPanel: React.FC<{ ctrl: GameClient; compact: boolean }> = ({ c
         </label>
       </div>
       {!compact && <p className="text-slate-300 mt-1 leading-snug">{t('arena.hint')}</p>}
+      <InstructionsField
+        id="arena-instructions"
+        value={ctrl.arenaInstructions}
+        onChange={text => ctrl.setArenaInstructions(text)}
+        icon={<TacticianPortrait size={18} />}
+        open={t('arena.giveOrders')}
+        title={t('arena.ordersTitle')}
+        placeholder={t('arena.ordersPlaceholder')}
+        hint={t('arena.ordersHint')}
+        compact={compact}
+        disabled={lobby.state !== 'idle'} // already sent with the request
+      />
       {lobby.state === 'idle' ? (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <button type="button" onClick={search} className="rounded-lg bg-orange-600 hover:bg-orange-500 px-3 py-1.5 font-heading font-bold text-white flex items-center gap-1.5 phone:min-h-[40px]">
