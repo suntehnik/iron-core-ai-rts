@@ -1,13 +1,13 @@
+import { LLMSettings, ProductionProposal } from '../server/ai/types';
 import { describe, expect, it } from 'vitest';
-import { AIDirector } from '../src/ai/AIDirector';
-import { commanderUserPrompt, engineerUserPrompt } from '../src/ai/prompts';
-import { englishPrompts } from '../src/ai/promptsEn';
-import { GAME_BALANCE, PAD_BUILDINGS } from '../src/config/balance';
-import { levelConfig } from '../src/config/levels';
-import { GameState } from '../src/engine/GameState';
-import { RobotBuilder } from '../src/engine/RobotBuilder';
-import { LLMSettings, ProductionProposal } from '../src/types/agent';
-import { Team } from '../src/types/game';
+import { AIDirector } from '../server/ai/AIDirector';
+import { commanderUserPrompt, engineerUserPrompt } from '../server/ai/prompts';
+import { englishPrompts } from '../server/ai/promptsEn';
+import { GAME_BALANCE, PAD_BUILDINGS } from '../shared/config/balance';
+import { levelConfig } from '../shared/config/levels';
+import { GameState } from '../server/engine/GameState';
+import { RobotBuilder } from '../server/engine/RobotBuilder';
+import { Team } from '../shared/types/game';
 
 const TTL = GAME_BALANCE.ORDER_QUEUE_TTL_SEC;
 const TURRET = PAD_BUILDINGS.turret;

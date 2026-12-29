@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FC, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AgentConsole } from '../src/components/AgentConsole';
@@ -15,24 +15,29 @@ import { TopBar } from '../src/components/TopBar';
 import { TrialPanel } from '../src/components/TrialPanel';
 import { VictoryModal } from '../src/components/VictoryModal';
 import { GameMenu } from '../src/components/GameMenu';
-import { GameController } from '../src/game/GameController';
-import { LANG_LABEL, setLanguage } from '../src/i18n';
+import { ArenaPanel } from '../src/components/ArenaPanel';
+import { ConnectionScreen } from '../src/components/ConnectionScreen';
+import { GameClient } from '../src/game/GameClient';
+import { LANG_LABEL, setLanguage } from '../shared/i18n';
+import { Table } from './harness';
 
 const noop = () => {};
 
 /** Every HUD panel of a match that has been running for a while, as static HTML. */
-function renderHud(ctrl: GameController): Record<string, string> {
+function renderHud(ctrl: GameClient): Record<string, string> {
   const panels: Record<string, [FC<never>, object]> = {
     GameMenu: [GameMenu, { ctrl, onSettings: noop, onCoins: noop }],
-    TopBar: [TopBar, { ctrl, onOpenSettings: noop }],
+    TopBar: [TopBar, { ctrl }],
     BriefingOverlay: [BriefingOverlay, { ctrl, onOpenSettings: noop }],
     SettingsModal: [SettingsModal, { ctrl, onClose: noop }],
-    CoinPanel: [CoinPanel, { ctrl, onClose: noop }],
+    CoinPanel: [CoinPanel, { ctrl }],
     ProductionPanel: [ProductionPanel, { ctrl }],
     TacticalPanel: [TacticalPanel, { ctrl }],
     AgentConsole: [AgentConsole, { ctrl }],
     TrialPanel: [TrialPanel, { ctrl }],
-    SpectatorPanel: [SpectatorPanel, { ctrl }],
+    ...(ctrl.mode === 'spectator' ? { SpectatorPanel: [SpectatorPanel, { ctrl }] as [FC<never>, object] } : {}),
+    ArenaPanel: [ArenaPanel, { ctrl, compact: false }],
+    ConnectionScreen: [ConnectionScreen, { ctrl }],
     InterceptPanel: [InterceptPanel, { ctrl }],
     Notices: [Notices, { ctrl }],
     EventFeed: [EventFeed, { ctrl }],
@@ -42,17 +47,34 @@ function renderHud(ctrl: GameController): Record<string, string> {
   return Object.fromEntries(Object.entries(panels).map(([name, [C, props]]) => [name, renderToStaticMarkup(createElement(C, props as never))]));
 }
 
-afterEach(() => setLanguage('ru'));
+afterEach(() => {
+  setLanguage('ru');
+  vi.unstubAllGlobals();
+});
 
-describe('HUD text in the English and Italian game', () => {
+/** A match in this mode that has run for a while and is over. */
+async function finished(mode: 'human' | 'spectator' | 'arena', lang: 'ru' | 'en' | 'it') {
+  setLanguage(lang);
+  const table = new Table();
+  const ctrl = await table.join();
+  if (mode === 'arena') {
+    const rival = await table.join();
+    ctrl.findOpponent();
+    rival.findOpponent();
+  } else ctrl.start(mode);
+  table.run(90);
+  const { state } = table.match(ctrl);
+  if (!state.gameOver) state.getHQ('enemy')!.hp = 0;
+  table.run(1);
+  expect(ctrl.view!.result).not.toBeNull();
+  return { table, ctrl };
+}
+
+describe('HUD text', () => {
   for (const lang of ['en', 'it'] as const) {
-    for (const mode of ['human', 'spectator'] as const) {
-      it(`${lang}, ${mode}: no Russian left on screen`, () => {
-        setLanguage(lang);
-        const ctrl = new GameController();
-        ctrl.start(mode);
-        ctrl.fastForward(90);
-        ctrl.state.gameOver = 'player_won';
+    for (const mode of ['human', 'spectator', 'arena'] as const) {
+      it(`${lang}, ${mode}: no Russian left on screen`, async () => {
+        const { ctrl } = await finished(mode, lang);
         const leftovers = Object.entries(renderHud(ctrl))
           .map(([name, html]) => [name, html.replaceAll(LANG_LABEL.ru, '').match(/[а-яё][^<]*/gi)] as const)
           .filter(([, found]) => found)
@@ -60,5 +82,15 @@ describe('HUD text in the English and Italian game', () => {
         expect(leftovers).toEqual([]);
       });
     }
+  }
+
+  for (const mode of ['human', 'spectator', 'arena'] as const) {
+    it(`${mode}: neither the screen nor the wire tells how the agents work`, async () => {
+      const { table, ctrl } = await finished(mode, 'en');
+      const told = /\bLLM\b|language model|\btokens?\b|latency|\bAPI\b|openrouter|qwen|heuristic|"source":"(llm|fallback)"/i;
+      for (const [name, html] of Object.entries(renderHud(ctrl))) expect(`${name}: ${html}`).not.toMatch(told);
+      const later = table.received(ctrl).filter(m => !m.startsWith('{"t":"welcome"'));
+      expect(later.find(m => told.test(m))).toBeUndefined();
+    });
   }
 });

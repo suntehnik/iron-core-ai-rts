@@ -1,21 +1,30 @@
 import React, { useEffect } from 'react';
 import confetti from 'canvas-confetti';
 import { ArrowRight, Home, RotateCcw, Skull, Trophy } from 'lucide-react';
-import { commanderName } from '../config/commanders';
-import { TEAM_COLORS } from '../config/balance';
-import { GameController } from '../game/GameController';
-import { Team } from '../types/game';
+import { commanderName } from '../../shared/config/commanders';
+import { TEAM_COLORS } from '../../shared/config/balance';
+import { GameClient } from '../game/GameClient';
+import { Team } from '../../shared/types/game';
 import { usePhoneLayout } from './device';
 import { CommanderPortrait } from './Portraits';
 import { cx, fmtCoins, formatTime } from './ui';
-import { t } from '../i18n';
-import { levelConfig } from '../config/levels';
+import { MessageKey, t } from '../../shared/i18n';
+import { levelConfig } from '../../shared/config/levels';
 import { levelName } from '../game/levelText';
 
-export const VictoryModal: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
-  const s = ctrl.state;
+const ARENA_TEXT: Record<`${'won' | 'lost'}_${'hq' | 'surrender' | 'disconnect'}`, MessageKey> = {
+  won_hq: 'arena.wonHq',
+  won_surrender: 'arena.wonSurrender',
+  won_disconnect: 'arena.wonDisconnect',
+  lost_hq: 'arena.lostHq',
+  lost_surrender: 'arena.lostSurrender',
+  lost_disconnect: 'arena.lostDisconnect',
+};
+
+export const VictoryModal: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
+  const s = ctrl.view!;
   const spectator = ctrl.mode === 'spectator';
-  const won = s.gameOver === 'player_won';
+  const won = !!s.result?.won;
   const winner: Team = won ? 'player' : 'enemy';
   // Phone in landscape: the trophy beside the title and the stats in two rows, so the buttons stay on screen
   const phone = usePhoneLayout();
@@ -29,9 +38,10 @@ export const VictoryModal: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
 
   if (spectator) return <SpectatorResult ctrl={ctrl} winner={winner} />;
 
-  const totals = s.teams.player.economy.totals;
-  const b = ctrl.director.billing.snapshot();
-  const aiCalls = b.services.production.calls + b.services.tactical.calls;
+  const { totals, opponent } = s;
+  const level = s.level === null ? null : levelConfig(s.level);
+  const answers = s.coins.services.production.count + s.coins.services.tactical.count;
+  const reason = s.result?.reason ?? 'hq';
 
   return (
     <div className="safe-pad fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
@@ -41,33 +51,33 @@ export const VictoryModal: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
             {won ? <Trophy className="w-9 h-9" /> : <Skull className="w-9 h-9" />}
           </div>
           <div>
-            <h1 className={cx('font-heading font-bold', phone ? 'text-2xl' : 'text-3xl mt-3')}>{won ? t('victory.won') : t('victory.lost')}</h1>
+            <h1 className={cx('font-heading font-bold', phone ? 'text-2xl' : 'text-3xl mt-3')}>{t(won ? 'victory.won' : reason === 'hq' ? 'victory.lost' : 'arena.defeat')}</h1>
             <p className="text-sm text-slate-300 mt-1">
-              {won ? t('victory.wonText') : t('victory.lostText')}
+              {opponent ? t(ARENA_TEXT[`${won ? 'won' : 'lost'}_${reason}`], { name: opponent.nickname }) : won ? t('victory.wonText') : t('victory.lostText')}
             </p>
-            {s.level && (
+            {ctrl.mode === 'arena' && ctrl.profile && <p className="text-sm font-semibold mt-1 text-amber-200">{t('arena.record', { w: ctrl.profile.arena.wins, l: ctrl.profile.arena.losses })}</p>}
+            {level && (
               <p className={`text-sm font-semibold mt-1 ${won ? 'text-amber-200' : 'text-slate-200'}`}>
-                {t(won ? 'victory.levelCleared' : 'victory.levelFailed', { n: s.level.n, name: levelName(s.level) })}
+                {t(won ? 'victory.levelCleared' : 'victory.levelFailed', { n: level.n, name: levelName(level) })}
               </p>
             )}
           </div>
         </div>
         <div className={cx('grid text-xs', phone ? 'grid-cols-5 gap-1.5 mt-3' : 'grid-cols-3 gap-2 mt-4')}>
-          <Stat label={t('stat.matchTime')} value={formatTime(s.gameTime)} />
-          <Stat label={t('stat.metal')} value={Math.round(totals.metalMined + totals.scrapReclaimed)} />
-          <Stat label={t('stat.built')} value={totals.unitsBuilt} />
+          <Stat label={t('stat.matchTime')} value={formatTime(ctrl.gameTime)} />
+          <Stat label={t('stat.metal')} value={totals.metal} />
+          <Stat label={t('stat.built')} value={totals.built} />
           <Stat label={t('stat.kills')} value={totals.kills} />
-          <Stat label={t('stat.lost')} value={totals.unitsLost} />
-          <Stat label={t('stat.finalModel')} value={s.teams.player.design.name} />
-          <Stat label={t('stat.aiCalls')} value={aiCalls} />
-          <Stat label={t('stat.coins')} value={fmtCoins(b.spentThisMatch)} />
-          <Stat label={t('stat.tokens')} value={`${b.services.production.tokensIn + b.services.tactical.tokensIn}/${b.services.production.tokensOut + b.services.tactical.tokensOut}`} />
+          <Stat label={t('stat.lost')} value={totals.lost} />
+          <Stat label={t('stat.finalModel')} value={s.serial.design.name} />
+          <Stat label={t('stat.orders')} value={answers} />
+          <Stat label={t('stat.coins')} value={fmtCoins(s.coins.spent)} />
         </div>
-        {s.level ? (
+        {level ? (
           won ? (
             <Buttons
               ctrl={ctrl}
-              again={t('victory.nextLevel', { n: s.level.n + 1, name: levelName(levelConfig(s.level.n + 1)) })}
+              again={t('victory.nextLevel', { n: level.n + 1, name: levelName(levelConfig(level.n + 1)) })}
               icon={<ArrowRight className="w-5 h-5" />}
               onAgain={() => ctrl.nextLevel()}
             />
@@ -75,17 +85,15 @@ export const VictoryModal: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
             <Buttons ctrl={ctrl} again={t('victory.retryLevel')} />
           )
         ) : (
-          <Buttons ctrl={ctrl} again={t('victory.next')} />
+          <Buttons ctrl={ctrl} again={t('arena.again')} onAgain={() => ctrl.findOpponent()} waiting={ctrl.lobby.state === 'queue'} />
         )}
       </div>
     </div>
   );
 };
 
-const SpectatorResult: React.FC<{ ctrl: GameController; winner: Team }> = ({ ctrl, winner }) => {
-  const s = ctrl.state;
-  const b = ctrl.director.billing.snapshot();
-  const usage = { player: b.ally, enemy: b.enemy };
+const SpectatorResult: React.FC<{ ctrl: GameClient; winner: Team }> = ({ ctrl, winner }) => {
+  const sides = ctrl.view!.commanders!;
   const color = TEAM_COLORS[winner];
   const phone = usePhoneLayout();
   return (
@@ -100,7 +108,7 @@ const SpectatorResult: React.FC<{ ctrl: GameController; winner: Team }> = ({ ctr
               {t('victory.spectatorWinner', { name: commanderName(winner) })}
             </h1>
             <p className="text-sm text-slate-300 mt-1">
-              {t('victory.spectatorText', { time: formatTime(s.gameTime), loser: winner === 'player' ? t('army.orangeGen') : t('army.tealGen') })}
+              {t('victory.spectatorText', { time: formatTime(ctrl.gameTime), loser: winner === 'player' ? t('army.orangeGen') : t('army.tealGen') })}
             </p>
           </div>
         </div>
@@ -116,13 +124,11 @@ const SpectatorResult: React.FC<{ ctrl: GameController; winner: Team }> = ({ ctr
             </tr>
           </thead>
           <tbody>
-            <Row label={t('stat.metal')} v={team => Math.round(s.teams[team].economy.totals.metalMined + s.teams[team].economy.totals.scrapReclaimed)} />
-            <Row label={t('stat.built')} v={team => s.teams[team].economy.totals.unitsBuilt} />
-            <Row label={t('stat.kills')} v={team => s.teams[team].economy.totals.kills} />
-            <Row label={t('stat.lost')} v={team => s.teams[team].economy.totals.unitsLost} />
-            <Row label={t('stat.finalModel')} v={team => s.teams[team].design.name} />
-            <Row label={t('stat.llmDecisions')} v={team => `${usage[team].calls} / ${usage[team].errors}`} />
-            <Row label={t('stat.tokens')} v={team => `${usage[team].tokensIn}/${usage[team].tokensOut}`} />
+            <Row label={t('stat.metal')} v={team => sides[team].totals.metal} />
+            <Row label={t('stat.built')} v={team => sides[team].totals.built} />
+            <Row label={t('stat.kills')} v={team => sides[team].totals.kills} />
+            <Row label={t('stat.lost')} v={team => sides[team].totals.lost} />
+            <Row label={t('stat.finalModel')} v={team => sides[team].design.name} />
           </tbody>
         </table>
         <div className="text-[10px] text-slate-400 mt-2">{t('victory.spectatorNote')}</div>
@@ -140,14 +146,15 @@ const Row: React.FC<{ label: string; v: (team: Team) => React.ReactNode }> = ({ 
   </tr>
 );
 
-const Buttons: React.FC<{ ctrl: GameController; again: string; icon?: React.ReactNode; onAgain?: () => void }> = ({ ctrl, again, icon, onAgain }) => (
+const Buttons: React.FC<{ ctrl: GameClient; again: string; icon?: React.ReactNode; onAgain?: () => void; waiting?: boolean }> = ({ ctrl, again, icon, onAgain, waiting }) => (
   <div className="mt-5 flex gap-2 phone:mt-3">
     <button
       type="button"
+      disabled={waiting}
       onClick={() => (onAgain ? onAgain() : ctrl.restart())}
-      className="flex-1 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-heading font-bold flex items-center justify-center gap-2"
+      className="flex-1 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-heading font-bold flex items-center justify-center gap-2 disabled:opacity-60"
     >
-      {icon ?? <RotateCcw className="w-5 h-5" />} {again}
+      {icon ?? <RotateCcw className="w-5 h-5" />} {waiting ? t('arena.searching') : again}
     </button>
     <button
       type="button"

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Maximize, Smartphone } from 'lucide-react';
 import { enterFullscreen, suggestHomeScreen, useFullscreen, usePortraitPhone } from './device';
-import { t } from '../i18n';
+import { t } from '../../shared/i18n';
 
 /**
  * A phone held upright: the HUD does not fit, so the game asks to turn it. Where the browser can,

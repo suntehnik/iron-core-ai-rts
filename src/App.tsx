@@ -20,7 +20,9 @@ import {
 import { useBackClose } from "./backButton";
 import { usePhoneLayout, blockPagePinchZoom } from "./components/device";
 import { RotateOverlay } from "./components/RotateOverlay";
-import { GameController } from "./game/GameController";
+import { GameClient } from "./game/GameClient";
+import { SceneManager } from "./rendering/SceneManager";
+import { ConnectionScreen } from "./components/ConnectionScreen";
 import { AgentConsole } from "./components/AgentConsole";
 import { BriefingOverlay } from "./components/BriefingOverlay";
 import { EventFeed } from "./components/EventFeed";
@@ -39,14 +41,14 @@ import {
   EngineerPortrait,
   TacticianPortrait,
 } from "./components/Portraits";
-import { GAME_BALANCE } from "./config/balance";
-import { MessageKey, t } from "./i18n";
+import { MessageKey, t } from "../shared/i18n";
 import { fmtCoins } from "./components/ui";
 
-const controller = new GameController();
+const controller = new GameClient();
+controller.connect();
 blockPagePinchZoom();
 if (import.meta.env.DEV || import.meta.env.MODE === "ios")
-  (window as unknown as { __game: GameController }).__game = controller;
+  (window as unknown as { __game: GameClient }).__game = controller;
 type Surface = "agent" | "production" | "tactics" | "map" | "coins";
 const TITLES: Record<Surface, MessageKey> = {
   agent: "layout.agent",
@@ -66,11 +68,11 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const spectator = ctrl.mode === "spectator";
   const phone = usePhoneLayout();
-  const billing = ctrl.director.billing.snapshot();
-  const lastReply = [...ctrl.chat]
+  const view = ctrl.view;
+  const lastReply = [...(view?.chat ?? [])]
     .reverse()
     .find((m) => m.role === ctrl.activeAgent || m.role === "system");
-  const busy = ctrl.director.busy[ctrl.activeAgent];
+  const busy = view?.busy[ctrl.activeAgent];
   const toggle = (next: Surface) => setPanel((p) => (p === next ? null : next));
   const close = () => {
     setPanel(null);
@@ -78,12 +80,12 @@ export const App: React.FC = () => {
       ?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
       ?.focus();
   };
-  useBackClose(!!panel && ctrl.started && !ctrl.menuOpen && !settingsOpen && !ctrl.state.gameOver, close);
+  useBackClose(!!panel && ctrl.started && !ctrl.menuOpen && !settingsOpen && !view?.result, close);
   useBackClose(ctrl.menuOpen && !settingsOpen, () => ctrl.closeMenu());
   useBackClose(settingsOpen, () => setSettingsOpen(false));
   useEffect(() => {
     if (!canvasRef.current) return;
-    ctrl.attachScene(canvasRef.current);
+    ctrl.attachScene(canvasRef.current, (el) => new SceneManager(el));
     return () => ctrl.detachScene();
   }, [ctrl]);
   useEffect(() => {
@@ -136,12 +138,13 @@ export const App: React.FC = () => {
   return (
     <div className={`game-shell ${phone ? "phone" : ""} ${panel ? "has-panel" : ""}`}>
       <div ref={canvasRef} className="game-scene" />
+      {view && (
       <div
         className="game-hud"
         {...(ctrl.menuOpen ||
         settingsOpen ||
         !ctrl.started ||
-        !!ctrl.state.gameOver
+        !!view.result
           ? { inert: "" }
           : {})}
       >
@@ -156,7 +159,7 @@ export const App: React.FC = () => {
             name={t(spectator ? "top.aiVsAi" : "layout.order")}
             selected={panel === "agent"}
             onClick={() => toggle("agent")}
-            badge={!!ctrl.proposal}
+            badge={!!view.proposal}
           />
           <RailButton
             icon={<Factory />}
@@ -210,10 +213,10 @@ export const App: React.FC = () => {
             )}
             <span aria-live="polite">
               {spectator
-                ? (ctrl.intercepts[0]?.text ?? t("spec.firstDecision"))
+                ? (view.intercepts[0]?.text ?? t("spec.firstDecision"))
                 : busy
                   ? t("common.thinking")
-                  : ctrl.proposal
+                  : view.proposal
                     ? t("layout.ready")
                     : (lastReply?.text ?? t("console.online"))}
             </span>
@@ -221,15 +224,20 @@ export const App: React.FC = () => {
           </button>
         )}
         <button
-          className={`ai-budget ${billing.status !== "ok" ? "is-warning" : ""}`}
+          className={`ai-budget ${view.coins.status !== "ok" && !spectator ? "is-warning" : ""}`}
           aria-label={t("top.coins")}
           onClick={() => toggle("coins")}
         >
           <Coins />
-          {fmtCoins(billing.spentThisMatch)}/{billing.matchLimit}
+          {fmtCoins(view.coins.spent)}/{view.coins.matchLimit}
         </button>
-        {ctrl.state.isPaused && ctrl.started && !ctrl.menuOpen && (
+        {view.paused && ctrl.started && !ctrl.menuOpen && (
           <div className="pause-indicator">{t("app.paused")}</div>
+        )}
+        {view.opponent && !view.opponent.connected && (
+          <div className="pause-indicator" role="status">
+            {t("arena.opponentGone", { n: view.opponent.returnIn ?? 0 })}
+          </div>
         )}
         <aside
           className="work-panel hud-panel"
@@ -279,20 +287,12 @@ export const App: React.FC = () => {
             <div className="scroll-pane map-pane" hidden={panel !== "map"}>
               <div className="camera-actions">
                 <button
-                  onClick={() => {
-                    const hq = ctrl.state.getHQ("player");
-                    if (hq) ctrl.focusCamera(hq.pos.x, hq.pos.y);
-                  }}
+                  onClick={() => ctrl.focusHome()}
                 >
                   {t("layout.base")}
                 </button>
                 <button
-                  onClick={() =>
-                    ctrl.focusCamera(
-                      GAME_BALANCE.MAP_WIDTH / 2,
-                      GAME_BALANCE.MAP_HEIGHT / 2,
-                    )
-                  }
+                  onClick={() => ctrl.focusFront()}
                 >
                   {t("layout.front")}
                 </button>
@@ -313,21 +313,22 @@ export const App: React.FC = () => {
               <EventFeed ctrl={ctrl} />
             </div>
             <div className="scroll-pane" hidden={panel !== "coins"}>
-              <CoinPanel ctrl={ctrl} onClose={close} />
+              <CoinPanel ctrl={ctrl} />
             </div>
           </div>
         </aside>
         <Notices ctrl={ctrl} />
       </div>
+      )}
       <RotateOverlay />
-      {!ctrl.started && (
+      {view && !ctrl.started && (
         <BriefingOverlay
           ctrl={ctrl}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
-      {ctrl.state.gameOver && <VictoryModal ctrl={ctrl} />}
-      {ctrl.menuOpen && !settingsOpen && (
+      {view?.result && <VictoryModal ctrl={ctrl} />}
+      {view && ctrl.menuOpen && !settingsOpen && (
         <GameMenu
           ctrl={ctrl}
           onSettings={() => setSettingsOpen(true)}
@@ -337,9 +338,10 @@ export const App: React.FC = () => {
           }}
         />
       )}
-      {settingsOpen && (
+      {settingsOpen && ctrl.profile && (
         <SettingsModal ctrl={ctrl} onClose={() => setSettingsOpen(false)} />
       )}
+      <ConnectionScreen ctrl={ctrl} />
     </div>
   );
 };

@@ -1,29 +1,26 @@
 import React, { useState } from 'react';
-import { Cpu, Eye, Flag, Lock, Maximize, MessageSquarePlus, Mic, Minimize, Play, Settings, Swords, Wrench } from 'lucide-react';
-import { COMMANDER_INSTRUCTIONS_MAX } from '../ai/prompts';
-import { nativeStatus, nativeUnavailableText } from '../ai/llm/nativeBridge';
-import { LLM_PROVIDERS } from '../config/llmProviders';
-import { GameMode } from '../ai/AIDirector';
-import { GameController } from '../game/GameController';
+import { Coins, Eye, Flag, Lock, Maximize, MessageSquarePlus, Mic, Minimize, Play, Settings, Swords, Wrench } from 'lucide-react';
+import { COMMANDER_INSTRUCTIONS_MAX } from '../../shared/protocol';
+import { GameClient } from '../game/GameClient';
+import { ArenaPanel } from './ArenaPanel';
+import { CoinShop } from './CoinShop';
 import { fullscreenOnFirstPlay, suggestHomeScreen, toggleFullscreen, useFullscreen, usePhoneLayout } from './device';
 import { CommanderPortrait, EngineerPortrait } from './Portraits';
-import { IconButton, LanguageSwitch, cx, formatTime, useCompactHud } from './ui';
-import { t } from '../i18n';
-import { commanderName } from '../config/commanders';
-import { CAMPAIGN, ENDLESS_FROM, levelConfig } from '../config/levels';
+import { IconButton, LanguageSwitch, cx, fmtCoins, formatTime, useCompactHud } from './ui';
+import { t } from '../../shared/i18n';
+import { commanderName } from '../../shared/config/commanders';
+import { CAMPAIGN, ENDLESS_FROM, levelConfig } from '../../shared/config/levels';
 import { enemyEdge, levelDescription, levelName } from '../game/levelText';
 
-export const BriefingOverlay: React.FC<{ ctrl: GameController; onOpenSettings: () => void }> = ({ ctrl, onOpenSettings }) => {
-  const cloud = ctrl.director.cloudEnabled();
-  const onDevice = LLM_PROVIDERS[ctrl.settings.provider].protocol === 'native';
-  const modelWord = onDevice ? t('brief.modelDevice') : t('brief.modelCloud');
+export const BriefingOverlay: React.FC<{ ctrl: GameClient; onOpenSettings: () => void }> = ({ ctrl, onOpenSettings }) => {
+  const [shopOpen, setShopOpen] = useState(false);
   const [instructionsOpen, setInstructionsOpen] = useState(!!ctrl.allyInstructions);
   // Short screens (a phone in landscape): no tutorial cards, both modes side by side, so nothing hides below the edge
   const compact = useCompactHud();
   // Phone in the browser: two columns — the game and the AI on the left, the level and the modes on the right
   const phone = usePhoneLayout();
   const fs = useFullscreen();
-  const start = (mode: GameMode) => {
+  const start = (mode: 'human' | 'spectator') => {
     fullscreenOnFirstPlay();
     ctrl.start(mode);
   };
@@ -48,30 +45,30 @@ export const BriefingOverlay: React.FC<{ ctrl: GameController; onOpenSettings: (
     </>
   );
 
+  const coins = ctrl.profile?.coins ?? 0;
   const status = (
-    <div className={cx(compact ? 'mt-3' : 'mt-4', 'flex items-center gap-2 p-2.5 rounded-lg border text-xs', cloud ? 'bg-emerald-500/10 border-emerald-400/30' : 'bg-amber-500/10 border-amber-400/30')}>
-      <Cpu className={cx('w-4 h-4 shrink-0', cloud ? 'text-emerald-300' : 'text-amber-300')} />
-      <div className="flex-1">
-        {cloud ? (
-          <>
-            {t('brief.connected', { label: ctrl.director.providerLabel(), how: modelWord })}
-          </>
-        ) : (
-          onDevice ? (
-            <>
-              {t('brief.deviceUnavailable', { why: nativeUnavailableText(nativeStatus()) })}
-            </>
-          ) : (
-            <>{t('brief.noCloud')}</>
-          )
-        )}
+    <div className={cx(compact ? 'mt-3' : 'mt-4', 'p-2.5 rounded-lg border text-xs bg-amber-500/10 border-amber-400/30')}>
+      <div className="flex items-center gap-2">
+        <Coins className="w-4 h-4 shrink-0 text-amber-300" />
+        <div className="flex-1">
+          {t('coins.balance')}: <b className="tabular-nums text-amber-200">{fmtCoins(coins)}</b>
+        </div>
+        <button type="button" aria-expanded={shopOpen} onClick={() => setShopOpen(o => !o)} className="px-2 py-1 rounded-md bg-amber-500/25 hover:bg-amber-500/40 font-semibold shrink-0 phone:min-h-[40px] phone:px-3">
+          {t('shop.title')}
+        </button>
+        <button type="button" onClick={onOpenSettings} className="flex items-center gap-1 px-2 py-1 rounded-md bg-slate-700 hover:bg-slate-600 font-semibold shrink-0 phone:min-h-[40px] phone:px-3">
+          <Settings className="w-3.5 h-3.5" /> {t('brief.configure')}
+        </button>
       </div>
-      <button type="button" onClick={onOpenSettings} className="flex items-center gap-1 px-2 py-1 rounded-md bg-slate-700 hover:bg-slate-600 font-semibold shrink-0 phone:min-h-[40px] phone:px-3">
-        <Settings className="w-3.5 h-3.5" /> {t('brief.configure')}
-      </button>
+      {shopOpen && (
+        <div className="mt-2">
+          <CoinShop ctrl={ctrl} />
+        </div>
+      )}
     </div>
   );
 
+  const arena = <ArenaPanel ctrl={ctrl} compact={compact} />;
   const modes = (
     <div className={cx(phone ? 'mt-2 grid grid-cols-2 gap-2' : compact ? 'mt-2 grid grid-cols-2 gap-2' : 'mt-3 flex flex-col gap-2')}>
       <button
@@ -81,6 +78,7 @@ export const BriefingOverlay: React.FC<{ ctrl: GameController; onOpenSettings: (
       >
         <Play className="w-5 h-5" /> {t('brief.start')}
       </button>
+      {!compact && arena}
       <button
         type="button"
         onClick={() => start('spectator')}
@@ -100,7 +98,7 @@ export const BriefingOverlay: React.FC<{ ctrl: GameController; onOpenSettings: (
             <span className="block text-[11px] text-slate-400 leading-snug">{t('brief.aiVsAiShort')}</span>
           ) : (
             <span className="block text-[11px] text-slate-400 leading-snug">
-              {t('brief.aiVsAiText', { teal: commanderName('player'), rusty: commanderName('enemy'), how: cloud ? modelWord : t('brief.modelRules') })}
+              {t('brief.aiVsAiText', { teal: commanderName('player'), rusty: commanderName('enemy') })}
             </span>
           )}
         </span>
@@ -125,9 +123,7 @@ export const BriefingOverlay: React.FC<{ ctrl: GameController; onOpenSettings: (
       />
       <div className="flex justify-between gap-2 text-[10px] text-slate-400">
         <span>
-          {cloud
-            ? t('brief.ordersCloud')
-            : t('brief.ordersNoLlm')}
+          {t('brief.ordersHint', { teal: commanderName('player'), rusty: commanderName('enemy') })}
         </span>
         <span className="tabular-nums shrink-0">
           {ctrl.allyInstructions.length}/{COMMANDER_INSTRUCTIONS_MAX}
@@ -159,6 +155,7 @@ export const BriefingOverlay: React.FC<{ ctrl: GameController; onOpenSettings: (
                 <div className="flex-1 min-w-0">{title}</div>
               </div>
               {status}
+              {arena}
               {suggestHomeScreen() && <div className="mt-2 text-[11px] text-slate-400 leading-snug">{t('fs.homeScreen')}</div>}
             </div>
             <div>
@@ -193,10 +190,6 @@ export const BriefingOverlay: React.FC<{ ctrl: GameController; onOpenSettings: (
             <Step icon={<Swords className="w-4 h-4" />} title={t('brief.step.tactician')} text={t('brief.step.tacticianText')} />
             <Step icon={<Mic className="w-4 h-4" />} title={t('brief.step.voice')} text={t('brief.step.voiceText')} />
           </div>
-
-          <div className="mt-4 text-[11px] text-slate-300 leading-relaxed">
-            {t('brief.cycle')}
-          </div>
           </>
         )}
 
@@ -204,8 +197,12 @@ export const BriefingOverlay: React.FC<{ ctrl: GameController; onOpenSettings: (
         <LevelPicker ctrl={ctrl} compact={compact} />
         {modes}
         {instructions}
+        {compact && arena}
         {!compact && (
-          <div className="text-[10px] text-slate-400 text-center mt-2">{t('brief.camera')}</div>
+          <>
+            <div className="mt-4 text-[11px] text-slate-300 leading-relaxed">{t('brief.cycle')}</div>
+            <div className="text-[10px] text-slate-400 text-center mt-2">{t('brief.camera')}</div>
+          </>
         )}
       </div>
     </div>
@@ -213,8 +210,8 @@ export const BriefingOverlay: React.FC<{ ctrl: GameController; onOpenSettings: (
 };
 
 /** Campaign ladder: open levels can be replayed, the next locked one shows what it takes. */
-const LevelPicker: React.FC<{ ctrl: GameController; compact: boolean }> = ({ ctrl, compact }) => {
-  const { unlocked, best } = ctrl.campaign;
+const LevelPicker: React.FC<{ ctrl: GameClient; compact: boolean }> = ({ ctrl, compact }) => {
+  const { unlocked, best } = ctrl.profile?.campaign ?? { unlocked: 1, best: {} as Record<number, number> };
   const selected = levelConfig(ctrl.selectedLevel);
   const endless = unlocked >= ENDLESS_FROM;
   const chip = (n: number, label: string) => {

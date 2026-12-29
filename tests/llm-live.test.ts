@@ -1,8 +1,8 @@
+import { LLMSettings, ProductionProposal } from '../server/ai/types';
 import { describe, expect, it } from 'vitest';
-import { GameState } from '../src/engine/GameState';
-import { AIDirector } from '../src/ai/AIDirector';
-import { LLMSettings, ProductionProposal } from '../src/types/agent';
-import { RobotBuilder } from '../src/engine/RobotBuilder';
+import { GameState } from '../server/engine/GameState';
+import { AIDirector } from '../server/ai/AIDirector';
+import { RobotBuilder } from '../server/engine/RobotBuilder';
 import { loadEnv } from 'vite';
 
 // Live check against a real OpenAI-compatible endpoint from .env.local. Runs only with LLM_LIVE=1.
@@ -12,7 +12,7 @@ const settings: LLMSettings = {
   provider: 'custom',
   apiKey: env.LLM_API_KEY || '',
   model: env.LLM_MODEL || '',
-  baseUrl: env.LLM_PROXY_TARGET || '',
+  baseUrl: env.LLM_BASE_URL || env.LLM_PROXY_TARGET || '',
   enemyUsesLLM: true, autonomousTactics: true, chargeEnemyToPlayer: false,
   autoSpeakResponse: false, matchCoinLimit: 40, soundMuted: true,
 };

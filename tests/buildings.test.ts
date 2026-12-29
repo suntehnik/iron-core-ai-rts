@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { AIDirector } from '../src/ai/AIDirector';
-import { localCommanderDecision, localEngineer } from '../src/ai/fallbacks';
-import { normalizeActions } from '../src/ai/parsing';
-import { commanderUserPrompt, engineerUserPrompt } from '../src/ai/prompts';
-import { GAME_BALANCE, PAD_BUILDINGS, RADAR_SIGHT, REPAIR_DOCK, TURRET, buildingSlot, padSlots } from '../src/config/balance';
-import { CAMPAIGN, levelConfig } from '../src/config/levels';
-import { GameState } from '../src/engine/GameState';
-import { reachableCells } from '../src/engine/terrain/Pathfinding';
-import { TERRAIN_CODE, TerrainGrid } from '../src/engine/terrain/TerrainGrid';
-import { Building, CombatUnit, HarvesterUnit, PadBuildingType, Team } from '../src/types/game';
+import { AIDirector } from '../server/ai/AIDirector';
+import { localCommanderDecision, localEngineer } from '../server/ai/fallbacks';
+import { normalizeActions } from '../server/ai/parsing';
+import { commanderUserPrompt, engineerUserPrompt } from '../server/ai/prompts';
+import { GAME_BALANCE, PAD_BUILDINGS, RADAR_SIGHT, REPAIR_DOCK, TURRET, buildingSlot, padSlots } from '../shared/config/balance';
+import { CAMPAIGN, levelConfig } from '../shared/config/levels';
+import { GameState } from '../server/engine/GameState';
+import { reachableCells } from '../server/engine/terrain/Pathfinding';
+import { TERRAIN_CODE, TerrainGrid } from '../shared/terrain/TerrainGrid';
+import { Building, CombatUnit, HarvesterUnit, PadBuildingType, Team } from '../shared/types/game';
 
 const W = GAME_BALANCE.MAP_WIDTH;
 const H = GAME_BALANCE.MAP_HEIGHT;

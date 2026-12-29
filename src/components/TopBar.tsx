@@ -11,10 +11,9 @@ import {
   Users,
   Zap,
 } from "lucide-react";
-import { GAME_BALANCE } from "../config/balance";
-import { GameController } from "../game/GameController";
+import { GameClient } from "../game/GameClient";
 import { formatTime } from "./ui";
-import { t } from "../i18n";
+import { t } from "../../shared/i18n";
 
 const Resource: React.FC<{
   icon: React.ReactNode;
@@ -36,75 +35,76 @@ const Resource: React.FC<{
 );
 
 export const TopBar: React.FC<{
-  ctrl: GameController;
-  onOpenSettings?: () => void;
+  ctrl: GameClient;
 }> = ({ ctrl }) => {
-  const s = ctrl.state,
-    e = s.teams.player.economy;
+  const s = ctrl.view!,
+    e = s.economy;
   return (
     <>
       <header className="hud-top hud-panel" aria-label={t("layout.controls")}>
         <div className="hud-resources">
           <Resource
             icon={<Box />}
-            value={Math.floor(e.metal)}
+            value={e.metal}
             label={t("top.metal")}
           />
           <Resource
             icon={<Cog />}
-            value={Math.floor(e.components)}
+            value={e.components}
             label={t("top.components")}
           />
           <Resource
             icon={<Zap />}
-            value={`${Math.round(e.powerDemand)}/${e.powerCapacity}`}
+            value={`${e.powerDemand}/${e.powerCapacity}`}
             label={t("top.power")}
-            warn={e.powerEfficiency < 0.99}
+            warn={!e.powerOk}
           />
           {s.crystals && (
             <Resource
               icon={<Gem />}
-              value={Math.floor(e.crystals)}
+              value={e.crystals}
               label={t("top.crystals")}
             />
           )}
           <Resource
             icon={<Users />}
-            value={`${s.combatCount("player")}/${GAME_BALANCE.MAX_ACTIVE_COMBAT_BOTS}`}
+            value={`${e.army}/${e.armyMax}`}
             label={t("top.armySub")}
           />
         </div>
         <div className="hud-time" title={t("top.time")}>
           <Clock />
-          <strong>{formatTime(s.gameTime)}</strong>
+          <strong>{formatTime(ctrl.gameTime)}</strong>
         </div>
         <div className="hq-pair">
           <BaseHp
             label={t("top.ourHq")}
-            pct={s.baseHpPct("player")}
+            pct={s.hq.own}
             team="player"
           />
           <BaseHp
-            label={t("top.enemyHq")}
-            pct={s.baseHpPct("enemy")}
+            label={s.opponent?.nickname ?? t("top.enemyHq")}
+            pct={s.hq.enemy}
             team="enemy"
           />
         </div>
         {s.level && (
           <span className="hud-level">
             <Flag />
-            {t("campaign.levelShort", { n: s.level.n })}
+            {t("campaign.levelShort", { n: s.level })}
           </span>
         )}
       </header>
       <div className="hud-top-actions">
-        <button
-          className="hud-panel hud-square"
-          onClick={() => ctrl.togglePause()}
-          aria-label={s.isPaused ? t("top.resume") : t("top.pause")}
-        >
-          {s.isPaused ? <Play /> : <Pause />}
-        </button>
+        {s.mode !== "arena" && (
+          <button
+            className="hud-panel hud-square"
+            onClick={() => ctrl.togglePause()}
+            aria-label={s.paused ? t("top.resume") : t("top.pause")}
+          >
+            {s.paused ? <Play /> : <Pause />}
+          </button>
+        )}
         <button
           id="match-menu-trigger"
           className="hud-panel hud-square"

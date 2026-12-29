@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from 'react';
-import { hasNativeBridge } from '../ai/llm/nativeBridge';
 
 /**
  * Phones in the browser: the landscape layout, the rotate prompt, fullscreen and the orientation lock.
@@ -12,11 +11,11 @@ const ANDROID_BUILD = import.meta.env.MODE === 'android';
 
 /**
  * Inside a native wrapper the app owns the screen: no fullscreen button and no rotate prompt.
- * iOS: the build mode, the `ironcore:` scheme or the on-device model bridge. Android: the build mode,
+ * iOS: the build mode or the `ironcore:` scheme. Android: the build mode,
  * or the user agent — the system WebView puts "; wv)" in it, the Iron Core app adds "IronCoreApp/<version>".
  */
 export function inNativeApp(): boolean {
-  if (IOS_BUILD || ANDROID_BUILD || hasNativeBridge()) return true;
+  if (IOS_BUILD || ANDROID_BUILD) return true;
   if (typeof location !== 'undefined' && location.protocol === 'ironcore:') return true;
   return typeof navigator !== 'undefined' && /; wv\)|IronCoreApp/.test(navigator.userAgent);
 }

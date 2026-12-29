@@ -1,16 +1,16 @@
+import { LLMSettings } from '../server/ai/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AIDirector } from '../src/ai/AIDirector';
-import { commanderUserPrompt } from '../src/ai/prompts';
-import { englishPrompts } from '../src/ai/promptsEn';
-import { GAME_BALANCE, buildingSlot } from '../src/config/balance';
-import { CAMPAIGN, ENDLESS_FROM, levelConfig } from '../src/config/levels';
-import { GameState } from '../src/engine/GameState';
-import { reachableCells } from '../src/engine/terrain/Pathfinding';
-import { TERRAIN_CODE } from '../src/engine/terrain/TerrainGrid';
-import { loadCampaign, recordVictory, saveCampaign } from '../src/game/Campaign';
-import { GameController } from '../src/game/GameController';
-import { LLMSettings } from '../src/types/agent';
-import { CombatUnit, Team, Vector2D } from '../src/types/game';
+import { AIDirector } from '../server/ai/AIDirector';
+import { commanderUserPrompt } from '../server/ai/prompts';
+import { englishPrompts } from '../server/ai/promptsEn';
+import { GAME_BALANCE, buildingSlot } from '../shared/config/balance';
+import { CAMPAIGN, ENDLESS_FROM, levelConfig } from '../shared/config/levels';
+import { GameState } from '../server/engine/GameState';
+import { reachableCells } from '../server/engine/terrain/Pathfinding';
+import { TERRAIN_CODE } from '../shared/terrain/TerrainGrid';
+import { recordVictory } from '../shared/campaign';
+import { Table } from './harness';
+import { CombatUnit, Team, Vector2D } from '../shared/types/game';
 
 const offline: LLMSettings = {
   provider: 'offline', apiKey: '', model: '', baseUrl: '',
@@ -28,16 +28,6 @@ function seeded(seed: number): () => number {
     x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
     return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function stubStorage() {
-  const store = new Map<string, string>();
-  vi.stubGlobal('localStorage', {
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => void store.set(k, String(v)),
-    removeItem: (k: string) => void store.delete(k),
-  });
-  return store;
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -213,46 +203,45 @@ describe('campaign levels', () => {
 });
 
 describe('campaign progress', () => {
-  it('a victory opens the next level and keeps the best time; progress survives a reload', () => {
-    stubStorage();
-    expect(loadCampaign()).toEqual({ unlocked: 1, best: {} });
-    let p = recordVictory(loadCampaign(), 1, 420.4);
+  it('a victory opens the next level and keeps the best time', () => {
+    let p = recordVictory({ unlocked: 1, best: {} }, 1, 420.4);
     p = recordVictory(p, 1, 500);
     expect(p).toEqual({ unlocked: 2, best: { 1: 420 } });
-    saveCampaign(p);
-    expect(loadCampaign()).toEqual(p);
     // replaying an old level does not lower the progress
     expect(recordVictory({ unlocked: 5, best: {} }, 2, 300).unlocked).toBe(5);
   });
 
-  it('the controller unlocks the next level on a human victory and starts it on "next level"', () => {
-    stubStorage();
-    const ctrl = new GameController();
+  it('the server unlocks the next level on a human victory; progress survives a reload', async () => {
+    const table = new Table();
+    const box = new Map<string, string>();
+    const ctrl = await table.join(box);
     expect(ctrl.selectedLevel).toBe(1);
     ctrl.selectLevel(3); // locked: ignored
     expect(ctrl.selectedLevel).toBe(1);
     ctrl.start('human');
-    expect(ctrl.state.level?.n).toBe(1);
-    ctrl.state.getHQ('enemy')!.hp = 0;
-    ctrl.fastForward(0.2);
-    expect(ctrl.state.gameOver).toBe('player_won');
-    expect(ctrl.campaign.unlocked).toBe(2);
-    expect(loadCampaign().unlocked).toBe(2);
+    expect(ctrl.view!.level).toBe(1);
+    table.run(0.5);
+    table.match(ctrl).state.getHQ('enemy')!.hp = 0;
+    table.run(0.5);
+    expect(ctrl.view!.result).toEqual({ won: true, reason: 'hq' });
+    expect(ctrl.profile!.campaign.unlocked).toBe(2);
     ctrl.nextLevel();
-    expect(ctrl.state.level?.n).toBe(2);
-    expect(ctrl.state.gameOver).toBeNull();
+    expect(ctrl.view!.level).toBe(2);
+    expect(ctrl.view!.result).toBeNull();
+    ctrl.leaveMatch();
     // the start screen of a fresh visit opens on the furthest level
-    expect(new GameController().selectedLevel).toBe(2);
+    expect((await table.join(box)).selectedLevel).toBe(2);
   });
 
-  it('an AI-vs-AI result opens nothing', () => {
-    stubStorage();
-    const ctrl = new GameController();
+  it('an AI-vs-AI result opens nothing', async () => {
+    const table = new Table();
+    const ctrl = await table.join();
     ctrl.start('spectator');
-    expect(ctrl.state.units.some(u => u.kind === 'combat' && u.team === 'enemy')).toBe(false);
-    ctrl.state.getHQ('enemy')!.hp = 0;
-    ctrl.fastForward(0.2);
-    expect(ctrl.state.gameOver).toBe('player_won');
-    expect(ctrl.campaign.unlocked).toBe(1);
+    const { state } = table.match(ctrl);
+    expect(state.units.some(u => u.kind === 'combat' && u.team === 'enemy')).toBe(false);
+    state.getHQ('enemy')!.hp = 0;
+    table.run(0.5);
+    expect(ctrl.view!.result?.won).toBe(true);
+    expect(ctrl.profile!.campaign.unlocked).toBe(1);
   });
 });

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { GAME_BALANCE } from '../src/config/balance';
-import { localCommanderDecision } from '../src/ai/fallbacks';
-import { commanderUserPrompt, tacticianUserPrompt } from '../src/ai/prompts';
-import { GameState } from '../src/engine/GameState';
-import { TERRAIN_CODE, TerrainGrid } from '../src/engine/terrain/TerrainGrid';
-import { ChassisType } from '../src/types/robot';
-import { CombatUnit, Team } from '../src/types/game';
+import { GAME_BALANCE } from '../shared/config/balance';
+import { localCommanderDecision } from '../server/ai/fallbacks';
+import { commanderUserPrompt, tacticianUserPrompt } from '../server/ai/prompts';
+import { GameState } from '../server/engine/GameState';
+import { TERRAIN_CODE, TerrainGrid } from '../shared/terrain/TerrainGrid';
+import { ChassisType } from '../shared/types/robot';
+import { CombatUnit, Team } from '../shared/types/game';
 
 const W = GAME_BALANCE.MAP_WIDTH;
 const H = GAME_BALANCE.MAP_HEIGHT;

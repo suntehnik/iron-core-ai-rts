@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { PAD_BUILDINGS } from '../config/balance';
-import { BuildingType, PadBuildingType, Team } from '../types/game';
+import { PAD_BUILDINGS } from '../../shared/config/balance';
+import { BuildingType, PadBuildingType, Team } from '../../shared/types/game';
 import { TeamPalette, geoCrystal } from './RobotMeshFactory';
 import { PALETTE, box, cyl, glow, part, sphere, toon } from './toon';
 

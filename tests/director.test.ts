@@ -1,17 +1,17 @@
+import { ChatMessage, LLMSettings, ProductionProposal } from '../server/ai/types';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { AIDirector } from '../src/ai/AIDirector';
-import { voiceService } from '../src/ai/VoiceService';
-import { COMMANDER_INSTRUCTIONS_MAX, commanderReplanPrompt, commanderReplanSystem, commanderSystem, commanderUserPrompt } from '../src/ai/prompts';
-import { GAME_BALANCE, INITIAL_ENEMY_DESIGN, INITIAL_PLAYER_DESIGN } from '../src/config/balance';
-import { RobotBuilder } from '../src/engine/RobotBuilder';
-import { GameState } from '../src/engine/GameState';
-import { DEFAULT_SETTINGS, GameController } from '../src/game/GameController';
-import { LANGS, setLanguage } from '../src/i18n';
-import { ChatMessage, LLMSettings, ProductionProposal } from '../src/types/agent';
-import { CombatUnit } from '../src/types/game';
-import { RobotDesign } from '../src/types/robot';
+import { AIDirector } from '../server/ai/AIDirector';
+import { COMMANDER_INSTRUCTIONS_MAX } from '../shared/protocol';
+import { commanderReplanPrompt, commanderReplanSystem, commanderSystem, commanderUserPrompt } from '../server/ai/prompts';
+import { GAME_BALANCE, INITIAL_ENEMY_DESIGN, INITIAL_PLAYER_DESIGN } from '../shared/config/balance';
+import { RobotBuilder } from '../server/engine/RobotBuilder';
+import { GameState } from '../server/engine/GameState';
+import { DEFAULT_SETTINGS, OFFLINE, Table } from './harness';
+import { LANGS, setLanguage } from '../shared/i18n';
+import { CombatUnit } from '../shared/types/game';
+import { RobotDesign } from '../shared/types/robot';
 
 const offline: LLMSettings = { ...DEFAULT_SETTINGS, provider: 'offline', apiKey: '', model: '', baseUrl: '', autoSpeakResponse: false, soundMuted: true };
 
@@ -140,52 +140,68 @@ describe('enemy commander design updates', () => {
   });
 });
 
-describe('GameController', () => {
+describe('a match on the server', () => {
   const benchDesign: RobotDesign = { ...INITIAL_PLAYER_DESIGN, id: 'bastion', name: 'Бастион', chassisId: 'medium_tracked', modules: ['reinforced_steel', 'autocannon_20mm', 'autocannon_20mm'] };
-  const proposal = (ctrl: GameController): ProductionProposal => {
-    const prevDesign = ctrl.state.teams.player.design;
-    return {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('a repeated bench run compares with the current serial model, not the one cached earlier', async () => {
+    const table = new Table();
+    const ctrl = await table.join();
+    ctrl.start('human');
+    const { state } = table.match(ctrl);
+    const seat = table.seat(ctrl);
+    const prevDesign = state.teams.player.design;
+    const proposal: ProductionProposal = {
       id: 'prop-1', order: 'test', replyRu: '', design: benchDesign, stats: RobotBuilder.calculateStats(benchDesign),
       prevDesign, prevStats: RobotBuilder.calculateStats(prevDesign), actions: [], warnings: [], source: 'fallback', repaired: false,
     };
-  };
-
-  it('a repeated bench run compares with the current serial model, not the one cached earlier', () => {
-    const ctrl = new GameController();
-    ctrl.applySettings(offline, false);
-    ctrl.proposal = proposal(ctrl);
-    ctrl.startTrial();
-    ctrl.fastForward(GAME_BALANCE.TRIAL_BENCH_SEC + 1);
-    expect(ctrl.trial?.status).toBe('done');
+    seat.proposal = proposal;
+    const bench = async () => {
+      ctrl.startTrial();
+      await vi.waitFor(() => expect(seat.trial?.report).toBeTruthy(), { timeout: 20_000 });
+      return seat.trial!.report!;
+    };
+    await bench();
+    table.run(0.5);
+    expect(ctrl.view!.trial).toMatchObject({ status: 'running', result: null }); // the verdict is not hinted at early
+    table.run(GAME_BALANCE.TRIAL_BENCH_SEC + 1);
+    expect(ctrl.view!.trial!.status).toBe('done');
+    expect(ctrl.view!.chat.some(m => m.id.startsWith('trial_'))).toBe(true);
 
     const newSerial: RobotDesign = { ...INITIAL_PLAYER_DESIGN, id: 'lancer', chassisId: 'medium_tracked', modules: ['light_composite', 'plasma_blasters'] };
-    ctrl.state.setDesign('player', newSerial);
-    ctrl.startTrial();
-    expect(ctrl.trial!.report.serial?.design.id).toBe(newSerial.id);
-  });
+    state.setDesign('player', newSerial);
+    expect((await bench()).serial?.design.id).toBe(newSerial.id);
+  }, 30_000);
 
-  it('voices the reply to this order, not whatever is last in the chat', async () => {
-    const speak = vi.spyOn(voiceService, 'speak').mockReturnValue(true);
+  it('voices the reply to this order, not whatever is last in the chat, and charges for it', async () => {
     const mock = mockLLM(() => ({ reply: 'Принято', design: null, actions: [{ type: 'build_power_plant' }] }), 150);
-    const settings = await mock.start();
+    const { provider, model, baseUrl } = await mock.start();
     try {
-      const ctrl = new GameController();
-      ctrl.applySettings({ ...settings, autoSpeakResponse: true }, false);
+      const table = new Table({ provider, model, baseUrl, apiKey: '' });
+      const ctrl = await table.join();
+      ctrl.start('human');
+      table.match(ctrl).seats[0].viewer!.speech = true;
+      const spoken = () => table.messages(ctrl, 'speak').map(m => m.text);
 
       // nothing to confirm: the previous message must not be read out again
       ctrl.confirmProposal();
-      expect(speak).not.toHaveBeenCalled();
+      expect(spoken()).toEqual([]);
 
-      // the match restarts while the engineer is thinking: the stale reply is dropped, and the
-      // restart notice that is now last in the chat is not read out as if it were the answer
-      const pending = ctrl.sendOrder('Построй электростанцию', 'engineer');
-      ctrl.restart('human');
-      await pending;
-      expect(speak).not.toHaveBeenCalled();
+      // the match restarts while the engineer is thinking: the stale reply is dropped
+      const old = table.match(ctrl).seats[0].director;
+      ctrl.sendOrder('Построй электростанцию', 'engineer');
+      ctrl.restart();
+      await vi.waitFor(() => expect(old.busy.engineer).toBe(false));
+      await new Promise(r => setTimeout(r, 250));
+      expect(spoken()).toEqual([]);
 
-      await ctrl.sendOrder('Построй электростанцию', 'engineer');
-      expect(speak).toHaveBeenCalledTimes(1);
-      expect(speak.mock.calls[0][0]).toMatch(/Принято/);
+      const before = ctrl.view!.coins.balance;
+      ctrl.sendOrder('Построй электростанцию', 'engineer');
+      await vi.waitFor(() => expect(spoken()).toHaveLength(1));
+      expect(spoken()[0]).toMatch(/Принято/);
+      table.run(0.3);
+      expect(ctrl.view!.coins.services.production.count).toBe(1);
+      expect(ctrl.view!.coins.balance).toBeLessThan(before);
     } finally {
       mock.server.close();
     }
@@ -416,20 +432,21 @@ describe('custom instructions for the teal commander (AI vs AI)', () => {
     const settings = { ...(await mock.start()), enemyUsesLLM: true };
     setLanguage(lang);
     try {
-      const ctrl = new GameController();
-      ctrl.applySettings(settings, false);
+      const table = new Table({ provider: settings.provider, model: settings.model, baseUrl: settings.baseUrl, apiKey: '' });
+      const ctrl = await table.join();
       ctrl.setAllyInstructions(orders);
       ctrl.start('spectator');
       const play = async (seconds: number) => {
-        for (let i = 0; i < seconds && !ctrl.state.gameOver; i++) {
-          ctrl.fastForward(1, 0.1);
-          await vi.waitFor(() => expect(ctrl.director.busy.enemy || ctrl.director.busy.ally).toBe(false));
+        const { state, seats } = table.match(ctrl);
+        for (let i = 0; i < seconds && !state.gameOver; i++) {
+          table.run(1);
+          await vi.waitFor(() => expect(seats[0].director.busy.enemy || seats[0].director.busy.ally).toBe(false));
         }
       };
       await play(150);
       // A battle event for the teal side guarantees a quick re-plan: under the fog of war whether
       // the teal army gets hit in the first minutes depends on the match
-      ctrl.state.pushEvent('player', 'base_attack', 'Противник атакует командный центр!', true);
+      table.match(ctrl).state.pushEvent('player', 'base_attack', 'Противник атакует командный центр!', true);
       await play(10);
       ctrl.restart(); // the restart button keeps the mode and the orders
       await play(60);
@@ -445,30 +462,25 @@ describe('custom instructions for the teal commander (AI vs AI)', () => {
     }
   }, 60000);
 
-  it('are set on the start screen, kept between visits and apply only to AI vs AI', () => {
-    const store = new Map<string, string>();
-    vi.stubGlobal('localStorage', {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => void store.set(k, String(v)),
-      removeItem: (k: string) => void store.delete(k),
-    });
-    try {
-      const ctrl = new GameController();
-      ctrl.setAllyInstructions(orders);
-      ctrl.start('spectator');
-      expect(ctrl.director.commanderInstructions.player).toBe(orders);
-      ctrl.backToMenu(); // opening the menu preserves the spectator's orders
-      expect(ctrl.director.commanderInstructions.player).toBe(orders);
-      ctrl.leaveMatch(); // explicit exit returns to a fresh human match
-      expect(ctrl.director.commanderInstructions.player).toBe('');
+  it('are set on the start screen, kept between visits and apply only to AI vs AI', async () => {
+    const table = new Table();
+    const box = new Map<string, string>();
+    const ctrl = await table.join(box);
+    const given = (c = ctrl) => table.match(c).seats[0].director.commanderInstructions;
+    ctrl.setAllyInstructions(orders);
+    ctrl.start('spectator');
+    expect(given().player).toBe(orders);
+    ctrl.backToMenu(); // opening the menu preserves the spectator's orders
+    expect(given().player).toBe(orders);
+    ctrl.leaveMatch(); // explicit exit returns to a fresh human match
+    ctrl.start('human');
+    expect(given().player).toBe('');
+    ctrl.leaveMatch();
 
-      const reopened = new GameController(); // the page is opened again
-      expect(reopened.allyInstructions).toBe(orders);
-      reopened.start('spectator');
-      expect(reopened.director.commanderInstructions.player).toBe(orders);
-      expect(reopened.director.commanderInstructions.enemy).toBe('');
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const reopened = await table.join(box); // the page is opened again
+    expect(reopened.allyInstructions).toBe(orders);
+    reopened.start('spectator');
+    expect(given(reopened)).toEqual({ player: orders, enemy: '' });
+    vi.unstubAllGlobals();
   });
 });

@@ -1,6 +1,6 @@
 import React from 'react';
-import { GameController } from '../game/GameController';
-import { GameEventType } from '../types/game';
+import { GameClient } from '../game/GameClient';
+import { GameEventType } from '../../shared/types/game';
 import { usePhoneLayout } from './device';
 import { cx, formatTime, useCompactHud } from './ui';
 
@@ -16,14 +16,12 @@ const COLORS: Partial<Record<GameEventType, string>> = {
   build_complete: 'bg-emerald-300',
 };
 
-export const EventFeed: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
+export const EventFeed: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
   const compact = useCompactHud();
   // a phone has room between the drawer buttons and the minimap for one event on one line
   // (Safari's address bar leaves about 340px of height in landscape)
   const phone = usePhoneLayout();
-  const events = ctrl.state.events
-    .filter(e => e.team === 'player' && e.type !== 'loss' && e.type !== 'batch_started')
-    .slice(0, phone ? 1 : compact ? 2 : 5);
+  const events = ctrl.view!.events.slice(0, phone ? 1 : compact ? 2 : 5);
   if (!events.length) return null;
   return (
     <div className="flex flex-col gap-1 w-[264px] pointer-events-none phone:w-[220px]">

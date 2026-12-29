@@ -1,10 +1,10 @@
 import React from 'react';
 import { Crosshair, Factory, FlaskConical, Gem, Hourglass, Lock, Minus, Package, Pause, Pickaxe, Play, Plus, Radar, Target, Wrench, X, Zap } from 'lucide-react';
-import { GAME_BALANCE, PAD_BUILDINGS } from '../config/balance';
-import { PadBuildingType } from '../types/game';
-import { GameController } from '../game/GameController';
-import { Panel, ProgressBar, cx, usePanelOpen } from './ui';
-import { MessageKey, t } from '../i18n';
+import { BuildOption, EconomyAction } from '../../shared/protocol';
+import { PadBuildingType } from '../../shared/types/game';
+import { GameClient } from '../game/GameClient';
+import { Panel, ProgressBar, cx } from './ui';
+import { MessageKey, t } from '../../shared/i18n';
 
 const PAD_ICONS: Record<PadBuildingType, React.ReactNode> = {
   turret: <Crosshair className="w-3.5 h-3.5" />,
@@ -16,30 +16,16 @@ const PAD_ICONS: Record<PadBuildingType, React.ReactNode> = {
 };
 
 /** Mining, factory queues and base construction (brief §3, §7). */
-export const ProductionPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
-  const s = ctrl.state;
-  const econ = s.teams.player.economy;
-  const factories = s.buildings.filter(b => b.team === 'player' && b.type === 'factory');
-  const plants = s.buildings.filter(b => b.team === 'player' && b.type === 'power_plant');
-  const harvesters = s.units.filter(u => u.team === 'player' && u.kind === 'harvester');
-  const onSite = harvesters.filter(h => h.kind === 'harvester' && h.buildSiteId).length;
-  const mining = harvesters.filter(h => h.kind === 'harvester' && !h.buildSiteId && (h.state === 'harvesting' || h.carrying > 0)).length;
-  // sites other than factories (those show in their factory card): power plants and pad buildings
-  const otherSites = s.constructionSites('player').filter(b => b.type !== 'factory');
-  // agents' orders the base cannot pay for yet (UI buttons never queue)
-  const pending = s.pendingOrders.player;
-  const harvInProduction = s.harvestersInProduction('player');
+export const ProductionPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
+  const view = ctrl.view!;
+  const p = view.production;
+  const { factories, harvesters } = p;
   const allPaused = factories.length > 0 && factories.every(f => f.paused);
-  const canPlant = s.canBuild('player', 'power_plant');
-  const canFactory = s.canBuild('player', 'factory');
-
-  const open = true;
 
   return (
     <Panel
       className="embedded-panel"
-      open={open}
-      summary={`${factories.map(f => s.factoryStatus(f)).join(' · ') || t('prod.summaryNoFactories')} · ${t('prod.summaryHarvesters', { n: s.harvesterCount('player'), max: GAME_BALANCE.MAX_HARVESTERS })}`}
+      summary={`${factories.map(f => f.status).join(' · ') || t('prod.summaryNoFactories')} · ${t('prod.summaryHarvesters', { n: harvesters.count, max: harvesters.max })}`}
       title={<><Factory className="w-3.5 h-3.5 text-teal-300" /> {t('prod.title')}</>}
       right={
         factories.length > 1 ? (
@@ -58,23 +44,15 @@ export const ProductionPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) =>
         {factories.length === 0 && (
           <div className="text-rose-300">
             {t('prod.factoryDestroyed')}
-            {s.getHQ('player')?.harvesterBuild && (
-              <div className="text-[10px] text-amber-200 mt-0.5">
-                {t('prod.hqBay', { pct: Math.round((s.getHQ('player')!.harvesterBuild!.progressSec / s.getHQ('player')!.harvesterBuild!.totalSec) * 100) })}
-              </div>
-            )}
+            {p.hqBayPct !== null && <div className="text-[10px] text-amber-200 mt-0.5">{t('prod.hqBay', { pct: p.hqBayPct })}</div>}
           </div>
         )}
-        {factories.map((f, i) => {
-          const job = f.job;
-          const status = s.factoryStatus(f);
-          const hb = f.harvesterBuild;
-          return (
+        {factories.map((f, i) => (
             <div key={f.id} className={cx('rounded-lg border p-2', f.paused ? 'bg-slate-900/70 border-amber-400/30' : 'bg-slate-800/60 border-white/5')}>
               <div className="flex items-center justify-between gap-1">
                 <span className="font-semibold text-slate-100">{t('prod.factory', { n: i + 1 })}</span>
                 <span className="flex items-center gap-1.5">
-                  <span className={cx('text-[10px]', status === t('factory.assembling') || status === t('factory.harvester') ? 'text-teal-300' : 'text-amber-300')}>{status}</span>
+                  <span className={cx('text-[10px]', f.active ? 'text-teal-300' : 'text-amber-300')}>{f.status}</span>
                   {f.built < 1 && <CancelButton title={t('prod.cancelSite')} onClick={() => ctrl.cancelSite(f.id)} />}
                   {f.built >= 1 && (
                     <button
@@ -92,32 +70,16 @@ export const ProductionPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) =>
                   )}
                 </span>
               </div>
-              {f.built < 1 ? (
-                <ProgressBar value={f.built} color="#f2b134" className="mt-1.5" />
-              ) : hb ? (
-                <>
-                  <div className="text-[10px] text-slate-400 mt-0.5 truncate">
-                    {job ? t('prod.harvesterThenBatch', { n: job.batchNumber }) : t('prod.harvesterOnly')}
-                  </div>
-                  <ProgressBar value={hb.progressSec / hb.totalSec} color="#f2b134" className={cx('mt-1', f.paused && 'opacity-50')} />
-                </>
-              ) : job ? (
-                <>
-                  <div className="text-[10px] text-slate-400 mt-0.5 truncate">
-                    {t('prod.batch', { n: job.batchNumber })} <span className="text-slate-200">{job.design.name}</span> · {job.batchSize - job.remaining + 1}/{job.batchSize}
-                  </div>
-                  <ProgressBar value={job.progressSec / job.unitTimeSec} className={cx('mt-1', f.paused && 'opacity-50')} />
-                </>
-              ) : f.paused ? (
-                <div className="text-[10px] text-amber-200/80 mt-0.5">{t('prod.pausedHint')}</div>
-              ) : (
-                <div className="text-[10px] text-slate-400 mt-0.5">{t('prod.needs', { name: s.teams.player.design.name })}</div>
+              {f.kind !== 'site' && (
+                <div className={cx('text-[10px] mt-0.5 truncate', f.kind === 'idle' && f.paused ? 'text-amber-200/80' : 'text-slate-400')}>{f.line}</div>
+              )}
+              {f.progress !== null && (
+                <ProgressBar value={f.progress} color={f.kind === 'unit' ? undefined : '#f2b134'} className={cx('mt-1', f.paused && 'opacity-50')} />
               )}
             </div>
-          );
-        })}
+        ))}
 
-        {otherSites.map(p => (
+        {p.sites.map(p => (
           <div key={p.id} className="rounded-lg border p-2 bg-slate-800/60 border-white/5" title={t('prod.workersHint')}>
             <div className="flex items-center justify-between gap-1">
               <span className="font-semibold text-slate-100 flex items-center gap-1">
@@ -125,7 +87,7 @@ export const ProductionPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) =>
                 {p.type === 'power_plant' ? t('prod.plantSite') : t(`building.${p.type}` as MessageKey)}
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="text-[10px] text-amber-300">{s.siteStatus(p)}</span>
+                <span className="text-[10px] text-amber-300">{p.status}</span>
                 <CancelButton title={t('prod.cancelSite')} onClick={() => ctrl.cancelSite(p.id)} />
               </span>
             </div>
@@ -133,21 +95,21 @@ export const ProductionPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) =>
           </div>
         ))}
 
-        {pending.length > 0 && (
+        {p.pending.length > 0 && (
           <div className="rounded-lg border border-dashed border-amber-300/30 p-2 bg-slate-900/50" title={t('prod.queueHint')}>
             <div className="text-[10px] text-amber-200/80 flex items-center gap-1">
               <Hourglass className="w-3 h-3" /> {t('prod.queue')}
             </div>
-            {pending.map(o => (
+            {p.pending.map(o => (
               <div key={o.id} className="flex items-center gap-1.5 mt-1">
                 <span className="font-semibold text-slate-100 shrink-0">
-                  {s.orderName(o.what)}
+                  {o.name}
                   {o.count > 1 ? ` ×${o.count}` : ''}
                 </span>
                 <span className="flex-1 min-w-0 text-right text-[10px] text-amber-300 truncate" title={o.why}>
                   {o.why}
                 </span>
-                <span className="shrink-0 text-[10px] text-slate-400 tabular-nums">{t('unit.sec', { n: s.orderTimeLeft(o) })}</span>
+                <span className="shrink-0 text-[10px] text-slate-400 tabular-nums">{t('unit.sec', { n: o.left })}</span>
                 <CancelButton title={t('prod.queueCancel')} onClick={() => ctrl.cancelPendingOrder(o.id)} />
               </div>
             ))}
@@ -160,16 +122,16 @@ export const ProductionPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) =>
             <button
               type="button"
               className="w-6 h-6 rounded bg-slate-800 border border-white/10 flex items-center justify-center hover:bg-slate-700"
-              onClick={() => ctrl.economyAction({ type: 'set_batch_size', size: econ.batchSize - 1 })}
+              onClick={() => ctrl.economyAction({ type: 'set_batch_size', size: p.batchSize - 1 })}
               aria-label={t('prod.less')}
             >
               <Minus className="w-3 h-3" />
             </button>
-            <span className="w-5 text-center font-bold tabular-nums">{econ.batchSize}</span>
+            <span className="w-5 text-center font-bold tabular-nums">{p.batchSize}</span>
             <button
               type="button"
               className="w-6 h-6 rounded bg-slate-800 border border-white/10 flex items-center justify-center hover:bg-slate-700"
-              onClick={() => ctrl.economyAction({ type: 'set_batch_size', size: econ.batchSize + 1 })}
+              onClick={() => ctrl.economyAction({ type: 'set_batch_size', size: p.batchSize + 1 })}
               aria-label={t('prod.more')}
             >
               <Plus className="w-3 h-3" />
@@ -177,7 +139,7 @@ export const ProductionPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) =>
           </div>
         </div>
 
-        {s.crystals && (
+        {view.crystals && (
           <div className="flex items-center justify-between" title={t('top.crystals')}>
             <span className="text-slate-300 flex items-center gap-1">
               <Gem className="w-3.5 h-3.5 text-fuchsia-300" /> {t('prod.crystals')}
@@ -186,16 +148,16 @@ export const ProductionPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) =>
               <button
                 type="button"
                 className="w-6 h-6 rounded bg-slate-800 border border-white/10 flex items-center justify-center hover:bg-slate-700"
-                onClick={() => ctrl.economyAction({ type: 'set_crystal_reserve', amount: econ.crystalReserve - 20 })}
+                onClick={() => ctrl.economyAction({ type: 'set_crystal_reserve', amount: p.crystalReserve - 20 })}
                 aria-label={t('prod.less')}
               >
                 <Minus className="w-3 h-3" />
               </button>
-              <span className="w-7 text-center font-bold tabular-nums">{econ.crystalReserve}</span>
+              <span className="w-7 text-center font-bold tabular-nums">{p.crystalReserve}</span>
               <button
                 type="button"
                 className="w-6 h-6 rounded bg-slate-800 border border-white/10 flex items-center justify-center hover:bg-slate-700"
-                onClick={() => ctrl.economyAction({ type: 'set_crystal_reserve', amount: econ.crystalReserve + 20 })}
+                onClick={() => ctrl.economyAction({ type: 'set_crystal_reserve', amount: p.crystalReserve + 20 })}
                 aria-label={t('prod.more')}
               >
                 <Plus className="w-3 h-3" />
@@ -206,67 +168,23 @@ export const ProductionPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) =>
 
         <div className="flex items-center justify-between">
           <span className="text-slate-300 flex items-center gap-1">
-            <Pickaxe className="w-3.5 h-3.5 text-amber-300" /> {t('prod.harvesters', { n: harvesters.length, max: GAME_BALANCE.MAX_HARVESTERS })}
+            <Pickaxe className="w-3.5 h-3.5 text-amber-300" /> {t('prod.harvesters', { n: harvesters.count, max: harvesters.max })}
           </span>
           <span className="text-[10px] text-slate-400">
-            {t('prod.mining', { n: mining })}
-            {onSite > 0 && <span className="text-amber-200"> · {t('prod.onSite', { n: onSite })}</span>}
-            {harvInProduction > 0 && <span className="text-amber-200"> · {t('prod.onLine', { n: harvInProduction })}</span>}
+            {t('prod.mining', { n: harvesters.mining })}
+            {harvesters.building > 0 && <span className="text-amber-200"> · {t('prod.onSite', { n: harvesters.building })}</span>}
+            {harvesters.inProduction > 0 && <span className="text-amber-200"> · {t('prod.onLine', { n: harvesters.inProduction })}</span>}
           </span>
         </div>
 
         <div className="grid grid-cols-1 gap-1.5">
-          <BuildButton
-            label={factories.length ? t('prod.harvesterFactory') : t('prod.harvesterHq')}
-            cost={
-              harvesters.length + harvInProduction === 0
-                ? t('prod.emergencyFree')
-                : `${GAME_BALANCE.HARVESTER_COST_METAL} ${t('unit.metalShort')} · ${t('unit.sec', { n: GAME_BALANCE.HARVESTER_BUILD_SEC * (factories.length ? 1 : GAME_BALANCE.HQ_EMERGENCY_HARVESTER_FACTOR) })}`
-            }
-            title={factories.length ? t('prod.harvesterHint') : t('prod.harvesterHqHint')}
-            disabled={
-              (econ.metal < GAME_BALANCE.HARVESTER_COST_METAL && harvesters.length + harvInProduction > 0) ||
-              harvesters.length + harvInProduction >= GAME_BALANCE.MAX_HARVESTERS
-            }
-            onClick={() => ctrl.economyAction({ type: 'build_harvester', count: 1 })}
-            icon={<Pickaxe className="w-3.5 h-3.5" />}
-          />
-          <BuildButton
-            label={t('prod.powerPlant', { n: plants.length, max: GAME_BALANCE.MAX_POWER_PLANTS })}
-            cost={`${GAME_BALANCE.POWER_PLANT_COST_METAL} ${t('unit.metalShort')}`}
-            disabled={!canPlant.ok}
-            title={canPlant.reason}
-            onClick={() => ctrl.economyAction({ type: 'build_power_plant' })}
-            icon={<Zap className="w-3.5 h-3.5" />}
-          />
-          <BuildButton
-            label={t('prod.factoryBuild', { n: factories.length, max: GAME_BALANCE.MAX_FACTORIES })}
-            cost={`${GAME_BALANCE.FACTORY_COST_METAL} ${t('unit.metalShort')} · ${GAME_BALANCE.FACTORY_COST_COMPONENTS} ${t('unit.componentsShort')}`}
-            disabled={!canFactory.ok}
-            title={canFactory.reason}
-            onClick={() => ctrl.economyAction({ type: 'build_factory' })}
-            icon={<Factory className="w-3.5 h-3.5" />}
-          />
-          {(Object.keys(PAD_BUILDINGS) as PadBuildingType[]).filter(type => s.isUnlocked(type)).map(type => {
-            const spec = PAD_BUILDINGS[type];
-            const name = t(`building.${type}` as MessageKey);
-            const check = s.canBuildOnPad('player', type);
-            return (
-              <BuildButton
-                key={type}
-                label={`${name} (${s.buildingCount('player', type)}/${spec.maxCount})`}
-                cost={`${spec.metal} ${t('unit.metalShort')}${spec.components ? ` · ${spec.components} ${t('unit.componentsShort')}` : ''}${s.crystals && spec.crystals ? ` · ${t('console.crystals', { n: spec.crystals })}` : ''}`}
-                disabled={!check.ok}
-                title={check.ok ? t(`pad.desc.${type}` as MessageKey) : check.reason}
-                onClick={() => ctrl.economyAction({ type: 'build', building: type })}
-                icon={PAD_ICONS[type]}
-              />
-            );
-          })}
+          {p.options.map(o => (
+            <BuildButton key={o.kind} option={o} hasFactory={factories.length > 0} onClick={() => ctrl.economyAction(orderOf(o))} />
+          ))}
           <details className="locked-buildings">
             <summary>{t('layout.later')}</summary>
-            {(Object.keys(PAD_BUILDINGS) as PadBuildingType[]).filter(type => !s.isUnlocked(type)).map(type => <div key={type}>
-              <Lock className="w-3 h-3" /><span>{t(`building.${type}` as MessageKey)}</span><span>{t('pad.locked', { n: PAD_BUILDINGS[type].unlockLevel })}</span>
+            {p.locked.map(({ type, level }) => <div key={type}>
+              <Lock className="w-3 h-3" /><span>{t(`building.${type}` as MessageKey)}</span><span>{t('pad.locked', { n: level })}</span>
             </div>)}
           </details>
         </div>
@@ -287,24 +205,46 @@ const CancelButton: React.FC<{ title: string; onClick: () => void }> = ({ title,
   </button>
 );
 
-const BuildButton: React.FC<{ label: string; cost: string; disabled?: boolean; title?: string; onClick: () => void; icon: React.ReactNode }> = ({
-  label,
-  cost,
-  disabled,
-  title,
-  onClick,
-  icon,
-}) => (
-  <button
-    type="button"
-    onClick={onClick}
-    disabled={disabled}
-    title={title}
-    className="flex items-center justify-between px-2 py-1.5 rounded-md bg-slate-800/70 border border-white/10 hover:bg-teal-700/40 hover:border-teal-400/40 disabled:opacity-40 disabled:hover:bg-slate-800/70 transition text-left"
-  >
-    <span className="flex items-center gap-1.5 text-slate-100 min-w-0">
-      {icon} {label}
-    </span>
-    <span className="text-[10px] text-amber-200 tabular-nums shrink-0">{cost}</span>
-  </button>
-);
+const orderOf = ({ kind }: BuildOption): EconomyAction =>
+  kind === 'harvester' ? { type: 'build_harvester', count: 1 } : kind === 'power_plant' ? { type: 'build_power_plant' } : kind === 'factory' ? { type: 'build_factory' } : { type: 'build', building: kind };
+
+function describe(o: BuildOption, hasFactory: boolean): { icon: React.ReactNode; label: string; hint: string } {
+  const count = { n: o.count, max: o.max };
+  switch (o.kind) {
+    case 'harvester':
+      return { icon: <Pickaxe className="w-3.5 h-3.5" />, label: t(hasFactory ? 'prod.harvesterFactory' : 'prod.harvesterHq'), hint: t(hasFactory ? 'prod.harvesterHint' : 'prod.harvesterHqHint') };
+    case 'power_plant':
+      return { icon: <Zap className="w-3.5 h-3.5" />, label: t('prod.powerPlant', count), hint: '' };
+    case 'factory':
+      return { icon: <Factory className="w-3.5 h-3.5" />, label: t('prod.factoryBuild', count), hint: '' };
+    default:
+      return { icon: PAD_ICONS[o.kind], label: `${t(`building.${o.kind}` as MessageKey)} (${o.count}/${o.max})`, hint: t(`pad.desc.${o.kind}` as MessageKey) };
+  }
+}
+
+function price(o: BuildOption): string {
+  if (o.free) return t('prod.emergencyFree');
+  const parts = [`${o.metal} ${t('unit.metalShort')}`];
+  if (o.components) parts.push(`${o.components} ${t('unit.componentsShort')}`);
+  if (o.crystals) parts.push(t('console.crystals', { n: o.crystals }));
+  if (o.sec) parts.push(t('unit.sec', { n: o.sec }));
+  return parts.join(' · ');
+}
+
+const BuildButton: React.FC<{ option: BuildOption; hasFactory: boolean; onClick: () => void }> = ({ option, hasFactory, onClick }) => {
+  const { icon, label, hint } = describe(option, hasFactory);
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={!option.ok}
+      title={option.reason || hint}
+      className="flex items-center justify-between px-2 py-1.5 rounded-md bg-slate-800/70 border border-white/10 hover:bg-teal-700/40 hover:border-teal-400/40 disabled:opacity-40 disabled:hover:bg-slate-800/70 transition text-left"
+    >
+      <span className="flex items-center gap-1.5 text-slate-100 min-w-0">
+        {icon} {label}
+      </span>
+      <span className="text-[10px] text-amber-200 tabular-nums shrink-0">{price(option)}</span>
+    </button>
+  );
+};

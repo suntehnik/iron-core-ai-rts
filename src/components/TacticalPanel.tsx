@@ -1,38 +1,29 @@
+import { PRIORITIES, RANGES, STANCES, priorityLabel, rangeLabel, stanceLabel } from '../../shared/labels';
 import React from 'react';
 import { Compass, Undo2 } from 'lucide-react';
-import { GAME_BALANCE } from '../config/balance';
-import { PRIORITIES, RANGES, STANCES, priorityLabel, rangeLabel, stanceLabel } from '../ai/parsing';
-import { GameController } from '../game/GameController';
-import { EngagementRange, Stance, TargetPriority } from '../types/game';
-import { Chip, Panel, cx, usePanelOpen } from './ui';
-import { t } from '../i18n';
+import { GameClient } from '../game/GameClient';
+import { Chip, Panel, cx } from './ui';
+import { t } from '../../shared/i18n';
 
-const SOURCE_KEY = { default: 'tac.source.default', player: 'tac.source.player', agent: 'tac.source.agent', fallback: 'tac.source.fallback' } as const;
+const SOURCE_KEY = { default: 'tac.source.default', player: 'tac.source.player', agent: 'tac.source.agent' } as const;
 
 /** Combat-control plan executed by the game AI (brief §5). */
-export const TacticalPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
-  const plan = ctrl.state.teams.player.plan;
-  const d = ctrl.director;
-  const set = ctrl.setManualPlan.bind(ctrl);
-  const army = ctrl.state.armySummary('player');
-  const autonomousIn = Math.ceil(
-    Math.max(0, GAME_BALANCE.AI_EVENT_REPLAN_COOLDOWN_SEC - (ctrl.state.gameTime - (d.lastCall.tactician?.at ?? -999))),
-  );
-
-  const open = true;
+export const TacticalPanel: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
+  const { tactics, busy } = ctrl.view!;
+  const { plan, reviewIn } = tactics;
+  const set = ctrl.setPlan.bind(ctrl);
 
   return (
     <Panel
       className="embedded-panel"
-      open={open}
-      summary={plan.summaryRu}
+      summary={plan.summary}
       title={<><Compass className="w-3.5 h-3.5 text-teal-300" /> {t('tac.title')}</>}
       right={
-        <span className={cx('text-[9px] font-semibold', plan.source === 'agent' ? 'text-cyan-300' : 'text-slate-400')}>{t(SOURCE_KEY[plan.source])}</span>
+        <span className={cx('text-[9px] font-semibold', plan.source === 'agent' ? 'text-cyan-300' : 'text-slate-400')}>{t(SOURCE_KEY[plan.source as keyof typeof SOURCE_KEY])}</span>
       }
     >
       <div className="p-2.5 flex flex-col gap-1.5 text-[11px]">
-        <div className="text-slate-100 leading-snug line-clamp-2" title={plan.summaryRu}>{plan.summaryRu}</div>
+        <div className="text-slate-100 leading-snug line-clamp-2" title={plan.summary}>{plan.summary}</div>
         <Row label={t('tac.stance')}>
           {STANCES.map(k => (
             <Chip key={k} active={plan.stance === k} onClick={() => set({ stance: k })} title={stanceLabel(k)}>
@@ -74,18 +65,18 @@ export const TacticalPanel: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
         </label>
         <div className="flex items-center justify-between text-[10px] text-slate-400 border-t border-white/5 pt-1.5">
           <span>
-            {t('tac.armyCount', { count: army.combatUnits })} · {t('tac.armyHp', { n: army.avgHpPct })}
-            {plan.stance === 'advance' && ` · ${t('tac.wave', { n: ctrl.state.waveSize() })}`}
+            {t('tac.armyCount', { count: tactics.army })} · {t('tac.armyHp', { n: tactics.avgHpPct })}
+            {plan.stance === 'advance' && ` · ${t('tac.wave', { n: tactics.waveSize })}`}
           </span>
-          {ctrl.settings.autonomousTactics && d.cloudEnabled() ? (
+          {reviewIn !== null ? (
             <span title={t('tac.autoHint')}>
-              {d.busy.tactician ? t('tac.thinking') : autonomousIn > 0 ? t('tac.autoIn', { n: autonomousIn }) : t('tac.autoReady')}
+              {busy.tactician ? t('tac.thinking') : reviewIn > 0 ? t('tac.autoIn', { n: reviewIn }) : t('tac.autoReady')}
             </span>
           ) : (
             <span>{t('tac.autoOff')}</span>
           )}
         </div>
-        {ctrl.lastTactical && ctrl.lastTactical.source === 'llm' && (
+        {tactics.canRevert && (
           <button
             type="button"
             onClick={() => ctrl.revertTactical()}

@@ -1,16 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { extractJSONObject } from '../src/ai/llm/jsonExtract';
-import { chatJSON, LLMError } from '../src/ai/llm/LLMClient';
-import { AIBilling, DecisionRateLimiter } from '../src/ai/AIBilling';
-import { RobotBuilder } from '../src/engine/RobotBuilder';
-import { normalizeActions, normalizePlan } from '../src/ai/parsing';
-import { parseCostLimitPct } from '../src/ai/prompts';
-import { DEFAULT_PLAN } from '../src/engine/GameState';
-import { INITIAL_PLAYER_DESIGN } from '../src/config/balance';
-import { CHASSIS_CATALOG, MODULES_CATALOG } from '../src/config/catalog';
-import { RobotDesign } from '../src/types/robot';
+import { extractJSONObject } from '../server/ai/llm/jsonExtract';
+import { chatJSON, LLMError } from '../server/ai/llm/LLMClient';
+import { AIBilling, DecisionRateLimiter } from '../server/ai/AIBilling';
+import { RobotBuilder } from '../server/engine/RobotBuilder';
+import { normalizeActions, normalizePlan } from '../server/ai/parsing';
+import { parseCostLimitPct } from '../server/ai/prompts';
+import { DEFAULT_PLAN } from '../server/engine/GameState';
+import { INITIAL_PLAYER_DESIGN } from '../shared/config/balance';
+import { CHASSIS_CATALOG, MODULES_CATALOG } from '../shared/config/catalog';
+import { RobotDesign } from '../shared/types/robot';
 
 describe('extractJSONObject', () => {
   it('handles think blocks, fences and prose', () => {

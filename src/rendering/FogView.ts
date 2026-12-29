@@ -1,5 +1,5 @@
+import { FogGrid } from '../../shared/fog';
 import * as THREE from 'three';
-import { FogGrid } from '../engine/Vision';
 
 /** Darkness of the fogged ground (0..255). */
 const FOG_ALPHA = 120;

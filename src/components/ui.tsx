@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, Languages, X } from 'lucide-react';
-import { LANGS, LANG_LABEL, Lang, t } from '../i18n';
+import { LANGS, LANG_LABEL, Lang, t } from '../../shared/i18n';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 

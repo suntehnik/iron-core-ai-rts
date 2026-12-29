@@ -1,13 +1,14 @@
+import { classifyLLMError } from '../server/ai/llmStats';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LLMError } from '../src/ai/llm/LLMClient';
+import { LLMError } from '../server/ai/llm/LLMClient';
 import { Analytics, AnalyticsBackend, AnalyticsEnv, Consent, ConsentPolicy } from '../src/analytics/analytics';
 import { EVENTS, USER_PROPERTIES, validateEvent, validateUserProperty } from '../src/analytics/events';
 import { CONSENT_POLICY, analytics } from '../src/analytics';
-import { classifyLLMError, durationBucket, isLocalHost, isPreviewChannelHost, latencyBucket, providerKind } from '../src/analytics/matchStats';
-import { GAME_BALANCE } from '../src/config/balance';
-import { GameState } from '../src/engine/GameState';
-import { GameController } from '../src/game/GameController';
-import { LLMSettings } from '../src/types/agent';
+import { durationBucket, isLocalHost, isPreviewChannelHost } from '../src/analytics/matchStats';
+import { GAME_BALANCE } from '../shared/config/balance';
+import { GameState } from '../server/engine/GameState';
+import { GameClient } from '../src/game/GameClient';
+import { Table } from './harness';
 
 const ON: AnalyticsEnv = { off: null, debug: false, privacySignal: false };
 
@@ -149,7 +150,7 @@ describe('the opt-in policy and the settings switch', () => {
   it('keeps at most 50 events while the SDK loads', async () => {
     const { a, sent } = setup();
     a.setConsent(true);
-    for (let i = 0; i < 80; i++) a.track('design_trial', { cached: false });
+    for (let i = 0; i < 80; i++) a.track('design_trial', {});
     await a.ready();
     expect(sent).toHaveLength(50);
   });
@@ -209,17 +210,15 @@ describe('parameters that are not allowed are rejected', () => {
     ['an unknown event', 'chat_message', { text: 'hello' }],
     ['free text in an enum parameter', 'agent_order', { agent: 'engineer', input: 'Построй три турели' }],
     ['an extra parameter with the order text', 'agent_order', { ...order, order: 'build turrets' }],
-    ['a model name', 'llm_test', { provider: 'qwen/qwen3-30b-a3b-instruct-2507', provider_kind: 'cloud', result: 'ok' }],
-    ['a base URL', 'llm_test', { provider: 'custom', provider_kind: 'http://10.0.0.5:8000/v1', result: 'ok' }],
-    ['an error message', 'llm_test', { provider: 'groq', provider_kind: 'cloud', result: 'HTTP 401: invalid key sk-123' }],
+    ['a call sign', 'arena_lobby', { action: 'queue', nickname: 'secret' }],
+    ['an amount of coins', 'coins_added', { pack: '500' }],
     ['a missing parameter', 'match_end', { outcome: 'won' }],
     ['a fractional count', 'campaign_progress', { level: 2.5, unlocked: 3 }],
-    ['a negative count', 'design_trial', { cached: -1 }],
+    ['a negative count', 'campaign_progress', { level: -1, unlocked: 3 }],
     ['a level out of range', 'level_pick', { level: 0, unlocked: 1 }],
     ['a boolean as a string', 'language_change', { lang: 'en', in_match: 'true' }],
     ['a number as a string', 'level_pick', { level: '3', unlocked: 3 }],
     ['an object', 'voice_input', { result: { text: 'secret' } }],
-    ['a share over 100', 'llm_match', { fallback_pct: 120 }],
   ];
   for (const [what, name, params] of bad) {
     it(what, () => {
@@ -269,16 +268,6 @@ describe('the event schema fits GA4', () => {
 });
 
 describe('aggregates and kinds', () => {
-  it('the provider goes out as a kind', () => {
-    expect(providerKind({ provider: 'offline', baseUrl: '' })).toBe('none');
-    expect(providerKind({ provider: 'device', baseUrl: '' })).toBe('device');
-    expect(providerKind({ provider: 'proxy', baseUrl: '/api/llm' })).toBe('proxy');
-    expect(providerKind({ provider: 'custom', baseUrl: 'http://127.0.0.1:8000/v1' })).toBe('local');
-    expect(providerKind({ provider: 'custom', baseUrl: 'http://192.168.1.20:1234/v1' })).toBe('local');
-    expect(providerKind({ provider: 'custom', baseUrl: 'https://my-llm.example.com/v1' })).toBe('cloud');
-    expect(providerKind({ provider: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1' })).toBe('cloud');
-  });
-
   it('LLM errors become kinds, never their messages', () => {
     expect(classifyLLMError(new LLMError('http', 'bad key sk-1', 401))).toBe('auth');
     expect(classifyLLMError(new LLMError('http', '', 429))).toBe('rate_limit');
@@ -290,9 +279,8 @@ describe('aggregates and kinds', () => {
     expect(classifyLLMError(new Error('boom'))).toBe('network');
   });
 
-  it('durations and latencies are bucketed', () => {
+  it('durations are bucketed', () => {
     expect([59, 150, 400, 700, 1000, 1500, 2400].map(durationBucket)).toEqual(['0-2m', '2-5m', '5-10m', '10-15m', '15-20m', '20-30m', '30m+']);
-    expect([null, 400, 2500, 9000, 12000, 45000].map(latencyBucket)).toEqual(['none', '0-1s', '1-3s', '3-10s', '10-30s', '30s+']);
   });
 
   it('counts the agents\' queued and refused economic orders of a match', () => {
@@ -310,30 +298,26 @@ describe('aggregates and kinds', () => {
 });
 
 describe('the game sends counts and enums only', () => {
-  const offline: LLMSettings = {
-    provider: 'offline', apiKey: '', model: '', baseUrl: '',
-    enemyUsesLLM: true, autonomousTactics: true, chargeEnemyToPlayer: false,
-    autoSpeakResponse: false, matchCoinLimit: 40, soundMuted: true,
-  };
-
   function tracked() {
     vi.spyOn(analytics, 'active', 'get').mockReturnValue(true);
-    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('no network in tests'))));
     return vi.spyOn(analytics, 'track');
   }
 
   it('a match from start to restart, menu and victory: valid events, no chat or order text', async () => {
     const track = tracked();
-    const ctrl = new GameController();
-    ctrl.applySettings(offline, false);
+    const table = new Table();
+    const ctrl: GameClient = await table.join();
     ctrl.start('human');
-    await ctrl.sendOrder('Построй турель SECRET-ORDER у штаба', 'engineer');
-    if (ctrl.proposal) ctrl.confirmProposal();
-    await ctrl.sendOrder('Все в атаку SECRET-TACTIC', 'tactician', 'quick');
-    ctrl.setManualPlan({ stance: 'defend_base' });
-    ctrl.setManualPlan({ retreatHpThreshold: 20 });
-    ctrl.setManualPlan({ retreatHpThreshold: 25 }); // a dragged slider: one event
-    ctrl.fastForward(30);
+    ctrl.sendOrder('Больше брони SECRET-ORDER', 'engineer');
+    await vi.waitFor(() => {
+      table.run(0.1);
+      expect(ctrl.view!.proposal).not.toBeNull();
+    });
+    ctrl.confirmProposal();
+    ctrl.sendOrder('Все в атаку SECRET-TACTIC', 'tactician', 'quick');
+    ctrl.setPlan({ stance: 'defend_base' });
+    ctrl.setPlan({ retreatHpThreshold: 20 });
+    ctrl.setPlan({ retreatHpThreshold: 25 }); // a dragged slider: one event
     ctrl.restart();
     const beforeMenu = [...track.mock.calls];
     ctrl.backToMenu();
@@ -341,11 +325,10 @@ describe('the game sends counts and enums only', () => {
     expect(track.mock.calls).toEqual(beforeMenu);
     ctrl.leaveMatch();
     ctrl.start('human');
-    ctrl.state.gameOver = 'player_won';
-    ctrl.fastForward(0.1);
+    table.match(ctrl).state.getHQ('enemy')!.hp = 0;
+    table.run(0.5);
 
-    const names = track.mock.calls.map(c => c[0]);
-    expect(names).toEqual([
+    expect(track.mock.calls.map(c => c[0])).toEqual([
       'match_start',
       'agent_order',
       'proposal_decision',
@@ -357,49 +340,33 @@ describe('the game sends counts and enums only', () => {
       'match_start',
       'match_end',
       'match_start',
-      'match_end',
       'campaign_progress',
+      'match_end',
     ]);
     expect(track.mock.results.every(r => r.value === true)).toBe(true);
     const ends = track.mock.calls.filter(c => c[0] === 'match_end').map(c => (c[1] as { outcome: string }).outcome);
     expect(ends).toEqual(['restart', 'quit', 'won']);
-    expect(track.mock.calls.find(c => c[0] === 'agent_order' && (c[1] as { agent: string }).agent === 'tactician')?.[1]).toEqual({ agent: 'tactician', input: 'quick' });
-    expect(JSON.stringify(track.mock.calls)).not.toMatch(/SECRET|Построй|атаку/);
+    expect(JSON.stringify(track.mock.calls)).not.toMatch(/SECRET|брони|атаку/);
   });
 
-  it('LLM use goes out once at the match end, as counts and kinds', async () => {
+  it('an arena fight has no level, and a purchase is only the pack', async () => {
     const track = tracked();
-    const ctrl = new GameController();
-    // a key but no coins left for the match: the engineer falls back without a network call
-    ctrl.applySettings({ ...offline, provider: 'openrouter', apiKey: 'sk-SECRET', model: 'qwen/qwen3-30b-a3b-instruct-2507', baseUrl: 'https://openrouter.ai/api/v1', matchCoinLimit: 0 }, false);
-    ctrl.start('human');
-    await ctrl.sendOrder('Больше брони', 'engineer');
-    ctrl.restart();
-    const llm = track.mock.calls.filter(c => c[0] === 'llm_match');
-    expect(llm).toHaveLength(1);
-    expect(llm[0][1]).toMatchObject({ provider: 'openrouter', provider_kind: 'cloud', calls: 0, errors: 1, err_no_coins: 1, fallback_pct: 100, latency: 'none' });
+    const table = new Table();
+    const [a, b] = [await table.join(), await table.join()];
+    a.findOpponent();
+    b.findOpponent();
+    a.buyCoins('small');
+    b.surrender();
+    table.run(0.3);
     expect(track.mock.results.every(r => r.value === true)).toBe(true);
-    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('openrouter'), expect.anything());
-    // the next match starts with clean counters
-    ctrl.restart();
-    expect(track.mock.calls.filter(c => c[0] === 'llm_match')).toHaveLength(1);
+    const start = track.mock.calls.find(c => c[0] === 'match_start')![1];
+    expect(start).toMatchObject({ mode: 'arena', level: undefined, endless: false });
+    expect(track.mock.calls.find(c => c[0] === 'coins_added')![1]).toEqual({ pack: 'small' });
   });
 
-  it('a cloud provider goes out as its id and kind, never the key, model or URL', () => {
-    const track = tracked();
-    const ctrl = new GameController();
-    ctrl.applySettings({ ...offline, provider: 'custom', apiKey: 'sk-SECRET-KEY', model: 'my-private-model', baseUrl: 'https://llm.example.com/v1' }, false);
-    ctrl.start('spectator');
-    ctrl.restart();
-    const start = track.mock.calls.find(c => c[0] === 'match_start')?.[1];
-    expect(start).toMatchObject({ mode: 'spectator', provider: 'custom', provider_kind: 'cloud', llm_ready: true });
-    expect(JSON.stringify(track.mock.calls)).not.toMatch(/SECRET|my-private-model|example\.com/);
-  });
-
-  it('with analytics off the game follows no match', () => {
+  it('with analytics off the game follows no match', async () => {
     const track = vi.spyOn(analytics, 'track');
-    const ctrl = new GameController();
-    ctrl.applySettings(offline, false);
+    const ctrl = await new Table().join();
     ctrl.start('human');
     ctrl.restart();
     expect(track.mock.calls.map(c => c[0])).not.toContain('match_start');

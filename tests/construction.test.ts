@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { localCommanderDecision } from '../src/ai/fallbacks';
-import { normalizeActions } from '../src/ai/parsing';
-import { commanderUserPrompt } from '../src/ai/prompts';
-import { GAME_BALANCE } from '../src/config/balance';
-import { levelConfig } from '../src/config/levels';
-import { GameState } from '../src/engine/GameState';
-import { Building, HarvesterUnit } from '../src/types/game';
+import { localCommanderDecision } from '../server/ai/fallbacks';
+import { normalizeActions } from '../server/ai/parsing';
+import { commanderUserPrompt } from '../server/ai/prompts';
+import { GAME_BALANCE } from '../shared/config/balance';
+import { levelConfig } from '../shared/config/levels';
+import { GameState } from '../server/engine/GameState';
+import { Building, HarvesterUnit } from '../shared/types/game';
 
 function run(s: GameState, seconds: number) {
   for (let t = 0; t < seconds; t += 0.05) s.update(0.05);

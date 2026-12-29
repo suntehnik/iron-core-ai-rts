@@ -1,10 +1,9 @@
-import { hasNativeBridge } from '../ai/llm/nativeBridge';
 import { Analytics, AnalyticsEnv, BackendLoader, Consent, ConsentPolicy, ConsentStore } from './analytics';
 import { isLocalHost, isPreviewChannelHost } from './matchStats';
 
 export * from './analytics';
 export * from './events';
-export { LLMMatchStats, classifyLLMError, durationBucket, latencyBucket, providerKind } from './matchStats';
+export { durationBucket } from './matchStats';
 
 /**
  * The one switch between the two consent models (see ConsentPolicy): 'opt-out' — on from the start (the _ga
@@ -27,7 +26,7 @@ const DEBUG_PARAM = 'analytics_debug';
 export function detectEnv(): AnalyticsEnv {
   const off = (reason: AnalyticsEnv['off']): AnalyticsEnv => ({ off: reason, debug: false, privacySignal: false });
   if (import.meta.env.MODE === 'test' || typeof window === 'undefined') return off('test');
-  if (import.meta.env.MODE === 'ios' || location.protocol === 'ironcore:' || hasNativeBridge()) return off('ios');
+  if (import.meta.env.MODE === 'ios' || location.protocol === 'ironcore:') return off('ios');
   if (import.meta.env.MODE === 'android' || location.hostname === ANDROID_APP_HOST) return off('android');
   let debug = false;
   try {

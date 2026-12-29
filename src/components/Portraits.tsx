@@ -1,6 +1,6 @@
 import React from 'react';
-import { t } from '../i18n';
-import { commanderName } from '../config/commanders';
+import { t } from '../../shared/i18n';
+import { commanderName } from '../../shared/config/commanders';
 
 /** Cartoon agent portraits (concept art: friendly robot with headphones). */
 

@@ -1,16 +1,18 @@
+import { FOG_CELL } from '../../shared/fog';
 import * as THREE from 'three';
-import { GAME_BALANCE, TEAM_COLORS } from '../config/balance';
-import { GameState } from '../engine/GameState';
-import { TerrainGrid } from '../engine/terrain/TerrainGrid';
-import { Building, GameUnit, Projectile, ResourcePatch, ScrapWreckage, Team, Vector2D } from '../types/game';
+import { GAME_BALANCE, TEAM_COLORS } from '../../shared/config/balance';
+import { TerrainGrid } from '../../shared/terrain/TerrainGrid';
+import { MatchView } from '../../shared/protocol';
+import { Team, Vector2D } from '../../shared/types/game';
+import { RenderFrame, RenderShot, RenderUnit } from '../game/World';
 import { BuildingMeshFactory, BuildingRig } from './BuildingMeshFactory';
 import { Effects } from './Effects';
 import { RobotMeshFactory, RobotRig } from './RobotMeshFactory';
 import { TerrainView } from './TerrainView';
 import { FogView } from './FogView';
-import { FOG_CELL } from '../engine/Vision';
 import { box, glow, sphere } from './toon';
 
+/** The renderer draws a frame as it is: whatever the fog hides never reaches the client. */
 interface UnitView {
   rig: RobotRig;
   hpBg: THREE.Sprite;
@@ -44,13 +46,11 @@ export class SceneManager {
   private patches = new Map<string, { root: THREE.Group; crystals: THREE.Object3D[] }>();
   private scraps = new Map<string, THREE.Group>();
   private projectiles = new Map<string, THREE.Object3D>();
-  private rallyMarkers: Record<Team, THREE.Group> = {} as Record<Team, THREE.Group>;
+  private rallyMarker!: THREE.Group;
   private padMarkers = new Map<string, THREE.Object3D>();
   private terrainView: TerrainView | null = null;
   private terrainRef: TerrainGrid | null = null;
   private fog: FogView;
-  /** The side whose eyes the camera uses (fog of war); null — the spectator sees everything. */
-  private fogTeam: Team | null = 'player';
 
   private target = new THREE.Vector3(30, 0, 33);
   private resizeObserver: ResizeObserver | null = null;
@@ -83,7 +83,7 @@ export class SceneManager {
     this.scene.background = new THREE.Color('#e9d6aa');
     this.setupLights();
     this.setupGround();
-    this.setupRallyMarkers();
+    this.setupRallyMarker();
     this.fog = new FogView(Math.ceil(W / FOG_CELL), Math.ceil(H / FOG_CELL), W, H);
     this.scene.add(this.fog.mesh);
     this.effects = new Effects(this.scene);
@@ -160,16 +160,15 @@ export class SceneManager {
     this.scene.add(border);
   }
 
-  private setupRallyMarkers() {
-    for (const team of ['player', 'enemy'] as Team[]) {
-      const g = new THREE.Group();
-      const ring = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.6, 32), new THREE.MeshBasicMaterial({ color: TEAM_COLORS[team].main, transparent: true, opacity: 0.35 }));
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.05;
-      g.add(ring);
-      this.scene.add(g);
-      this.rallyMarkers[team] = g;
-    }
+  private setupRallyMarker() {
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.6, 32), new THREE.MeshBasicMaterial({ color: TEAM_COLORS.player.main, transparent: true, opacity: 0.35 }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.05;
+    g.add(ring);
+    g.visible = false;
+    this.scene.add(g);
+    this.rallyMarker = g;
   }
 
   // ───────────────────────────── Camera & controls ─────────────────────────────
@@ -314,18 +313,19 @@ export class SceneManager {
     this.updateCamera();
   }
 
-  /** Fog of war for this side's view, or none (AI vs AI spectating). */
-  setFogTeam(team: Team | null) {
-    this.fogTeam = team;
-  }
-
-  /** Centre the camera on a map position (minimap clicks). */
   /** Whole battlefield in view (AI-vs-AI spectating). */
   overview() {
     this.zoom = 38;
     this.focus(GAME_BALANCE.MAP_WIDTH / 2, GAME_BALANCE.MAP_HEIGHT / 2);
   }
 
+  /** Our HQ at the edge of the view and the way to the front ahead of it. */
+  showBase(home: Vector2D) {
+    this.zoom = 30;
+    this.focus(home.x + (home.x < W / 2 ? 20 : -20), home.y + 3);
+  }
+
+  /** Centre the camera on a map position (minimap clicks). */
   focus(x: number, y: number) {
     this.target.set(x, 0, y);
     this.clampTarget();
@@ -349,36 +349,24 @@ export class SceneManager {
 
   // ───────────────────────────── Frame ─────────────────────────────
 
-  render(state: GameState, dt: number) {
+  render(frame: RenderFrame, dt: number) {
     if (this.disposed) return;
+    const { view } = frame;
     this.time += dt;
     this.applyKeyboardPan(dt);
-    const lookup = new Map<string, GameUnit | Building>();
-    for (const u of state.units) lookup.set(u.id, u);
-    for (const b of state.buildings) lookup.set(b.id, b);
-
-    if (state.terrain !== this.terrainRef) this.syncTerrain(state.terrain);
-    this.syncPatches(state.resourcePatches);
-    this.syncPads(state);
-    this.syncScrap(state.scrapPiles);
-    this.syncBuildings(state, dt);
-    const fogTeam = state.vision.enabled ? this.fogTeam : null;
-    // enemy machines out of sight are not drawn, nor are their shots and flashes in the fog
-    const hidden = (u: GameUnit) => !!fogTeam && u.team !== fogTeam && !state.vision.sees(fogTeam, u.id);
-    const fogged = (team: Team | 'neutral', x: number, y: number) =>
-      !!fogTeam && team !== fogTeam && !state.vision.pointVisible(state, fogTeam, x, y);
-    this.fog.update(fogTeam ? state.vision.fogGrid(state, fogTeam) : null, dt);
-    this.syncUnits(state.units, lookup, state.gameTime, dt, hidden);
-    this.syncProjectiles(state.projectiles, fogged);
-    for (const team of ['player', 'enemy'] as Team[]) {
-      const m = this.rallyMarkers[team];
-      const p = state.rallyPoint(team);
-      m.position.set(p.x, 0, p.y);
-      m.visible = team === 'player' && state.teams.player.plan.stance === 'advance';
-      m.scale.setScalar(1 + Math.sin(this.time * 3) * 0.06);
-    }
-    this.effects.ingest(state.effects, e => !fogged(e.team, e.pos.x, e.pos.y));
-    this.effects.update(state.isPaused ? 0 : dt);
+    if (frame.terrain !== this.terrainRef) this.syncTerrain(frame.terrain);
+    this.syncPatches(view.patches);
+    this.syncPads(view.pads);
+    this.syncScrap(view.scrap);
+    this.syncBuildings(view, frame.units, dt);
+    this.fog.update(frame.fog, dt);
+    this.syncUnits(frame.units, view.buildings, dt);
+    this.syncProjectiles(frame.shots);
+    this.rallyMarker.visible = !!view.rally;
+    if (view.rally) this.rallyMarker.position.set(view.rally.x, 0, view.rally.y);
+    this.rallyMarker.scale.setScalar(1 + Math.sin(this.time * 3) * 0.06);
+    this.effects.spawn(frame.effects);
+    this.effects.update(view.paused ? 0 : dt);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -395,8 +383,6 @@ export class SceneManager {
     this.scraps.clear();
     this.projectiles.clear();
     this.effects.reset();
-    this.target.set(30, 0, 33);
-    this.updateCamera();
   }
 
   private makeBar(color: string): { bg: THREE.Sprite; fill: THREE.Sprite } {
@@ -424,33 +410,22 @@ export class SceneManager {
     (fill.material as THREE.SpriteMaterial).color.set(c);
   }
 
-  private syncUnits(
-    units: GameUnit[],
-    lookup: Map<string, GameUnit | Building>,
-    gameTime: number,
-    dt: number,
-    hidden: (u: GameUnit) => boolean,
-  ) {
+  private syncUnits(units: RenderUnit[], buildings: MatchView['buildings'], dt: number) {
+    const places = new Map<string, Vector2D>([...units, ...buildings].map(o => [o.id, o]));
     const alive = new Set<string>();
     for (const u of units) {
-      if (u.state === 'dead') continue;
       alive.add(u.id);
       let view = this.units.get(u.id);
       if (!view) {
         const palette = TEAM_COLORS[u.team];
-        const rig = u.kind === 'combat' ? RobotMeshFactory.createRobot(u.design, palette) : RobotMeshFactory.createHarvester(palette);
+        const rig = u.chassisId ? RobotMeshFactory.createRobot({ chassisId: u.chassisId, modules: u.modules ?? [] }, palette) : RobotMeshFactory.createHarvester(palette);
         this.scene.add(rig.root);
         const bar = this.makeBar('#5bd36a');
         view = { rig, hpBg: bar.bg, hpFill: bar.fill, phase: Math.random() * 6 };
         this.units.set(u.id, view);
       }
       const { rig } = view;
-      rig.root.visible = !hidden(u);
-      if (!rig.root.visible) {
-        view.hpBg.visible = view.hpFill.visible = false;
-        continue;
-      }
-      rig.root.position.set(u.pos.x, 0, u.pos.y);
+      rig.root.position.set(u.x, 0, u.y);
       rig.root.rotation.y = -u.facing;
 
       // Locomotion
@@ -467,24 +442,23 @@ export class SceneManager {
         rig.body.position.y = moving ? Math.sin(view.phase * 3) * 0.03 : 0;
       }
       for (const w of rig.wheels) w.rotation.y += u.vel * dt * 3;
-      if (rig.cargo && u.kind === 'harvester') rig.cargo.visible = u.carrying > 5;
+      if (rig.cargo && u.kind === 'harvester') rig.cargo.visible = u.loaded;
 
       if (u.kind === 'combat') {
-        const target = u.targetId ? lookup.get(u.targetId) : undefined;
+        const target = places.get(u.target);
         if (rig.turret) {
-          const desired = target ? Math.atan2(target.pos.y - u.pos.y, target.pos.x - u.pos.x) - u.facing : 0;
+          const desired = target ? Math.atan2(target.y - u.y, target.x - u.x) - u.facing : 0;
           rig.turret.rotation.y += (-desired - rig.turret.rotation.y) * Math.min(1, dt * 8);
         }
         if (rig.saw) rig.saw.rotation.y += dt * (u.state === 'attacking' ? 30 : 4);
         if (rig.gun) {
-          const since = gameTime - u.lastShotAt;
-          rig.gun.position.x = (rig.kind === 'biped' ? 0.35 : 0.3) - (since < 0.12 ? (0.12 - since) * 2.5 : 0);
+          rig.gun.position.x = (rig.kind === 'biped' ? 0.35 : 0.3) - (u.sinceShot < 0.12 ? (0.12 - u.sinceShot) * 2.5 : 0);
         }
       }
 
       const damaged = u.hp < u.maxHp - 0.5;
       const width = u.kind === 'combat' ? 1.4 + u.radius * 0.6 : 1.4;
-      this.placeBar(view.hpBg, view.hpFill, u.pos.x, rig.height + 0.9, u.pos.y, width, u.hp / u.maxHp, damaged);
+      this.placeBar(view.hpBg, view.hpFill, u.x, rig.height + 0.9, u.y, width, u.hp / u.maxHp, damaged);
     }
     for (const [id, view] of this.units) {
       if (!alive.has(id)) {
@@ -494,14 +468,14 @@ export class SceneManager {
     }
   }
 
-  private syncBuildings(state: GameState, dt: number) {
+  private syncBuildings(match: MatchView, units: RenderUnit[], dt: number) {
     const alive = new Set<string>();
-    for (const b of state.buildings) {
+    for (const b of match.buildings) {
       alive.add(b.id);
       let view = this.buildings.get(b.id);
       if (!view) {
         const rig = BuildingMeshFactory.create(b.type, b.team, TEAM_COLORS[b.team]);
-        rig.root.position.set(b.pos.x, 0, b.pos.y);
+        rig.root.position.set(b.x, 0, b.y);
         this.scene.add(rig.root);
         const bar = this.makeBar('#5bd36a');
         view = { rig, hpBg: bar.bg, hpFill: bar.fill };
@@ -513,31 +487,28 @@ export class SceneManager {
       rig.model.scale.set(1, 0.2 + 0.8 * built, 1);
       for (const s of rig.spinners) s.rotation.y += dt * 0.6;
       for (const [i, p] of rig.pulse.entries()) {
-        const k = 1 + Math.sin(this.time * 4 + i) * 0.04 * state.teams[b.team].economy.powerEfficiency;
+        const k = 1 + Math.sin(this.time * 4 + i) * (b.team === 'player' && !match.economy.powerOk ? 0.015 : 0.04);
         p.scale.set(k, 1, k);
       }
-      const producing = (!!b.job || !!b.harvesterBuild) && built >= 1 && !b.paused;
       for (const r of rig.conveyor) {
-        if (producing) r.position.x = ((r.position.x + 1.5 + dt * 1.2) % 3.6) - 1.5;
+        if (b.working && !match.paused) r.position.x = ((r.position.x + 1.5 + dt * 1.2) % 3.6) - 1.5;
       }
       if (rig.turret) {
-        let best: GameUnit | null = null;
+        let best: RenderUnit | null = null;
         let bestD = GAME_BALANCE.HQ_TURRET_RANGE + b.radius;
-        for (const u of state.units) {
+        for (const u of units) {
           if (u.team === b.team) continue;
-          // an HQ turret of ours must not point at an enemy hidden by the fog
-          if (this.fogTeam && state.vision.enabled && u.team !== this.fogTeam && !state.vision.sees(this.fogTeam, u.id)) continue;
-          const d = Math.hypot(u.pos.x - b.pos.x, u.pos.y - b.pos.y);
+          const d = Math.hypot(u.x - b.x, u.y - b.y);
           if (d < bestD) {
             bestD = d;
             best = u;
           }
         }
-        if (best) rig.turret.rotation.y = -Math.atan2(best.pos.y - b.pos.y, best.pos.x - b.pos.x);
+        if (best) rig.turret.rotation.y = -Math.atan2(best.y - b.y, best.x - b.x);
         else rig.turret.rotation.y += dt * 0.3;
       }
       const showBar = b.hp < b.maxHp - 1 || built < 1;
-      this.placeBar(view.hpBg, view.hpFill, b.pos.x, rig.height * (0.2 + 0.8 * built) + 1.2, b.pos.y, b.radius * 1.4, b.hp / b.maxHp, showBar);
+      this.placeBar(view.hpBg, view.hpFill, b.x, rig.height * (0.2 + 0.8 * built) + 1.2, b.y, b.radius * 1.4, b.hp / b.maxHp, showBar);
     }
     for (const [id, view] of this.buildings) {
       if (!alive.has(id)) {
@@ -559,14 +530,11 @@ export class SceneManager {
   }
 
   /** Free building pads of the player's side: faint rings that show where turrets, docks and radars go. */
-  private syncPads(state: GameState) {
-    const taken = new Set(state.buildings.map(b => b.padId).filter(Boolean));
+  private syncPads(pads: MatchView['pads']) {
     const live = new Set<string>();
-    for (const pad of state.pads) {
-      if (pad.team !== 'player') continue;
+    for (const pad of pads) {
       live.add(pad.id);
-      let m = this.padMarkers.get(pad.id);
-      if (!m) {
+      if (!this.padMarkers.has(pad.id)) {
         const g = new THREE.Group();
         const ring = new THREE.Mesh(new THREE.RingGeometry(1.7, 2.1, 28), new THREE.MeshBasicMaterial({ color: TEAM_COLORS.player.main, transparent: true, opacity: 0.35, depthWrite: false }));
         ring.rotation.x = -Math.PI / 2;
@@ -576,12 +544,10 @@ export class SceneManager {
         dot.rotation.x = -Math.PI / 2;
         dot.position.y = 0.07;
         g.add(dot);
-        g.position.set(pad.pos.x, 0, pad.pos.y);
+        g.position.set(pad.x, 0, pad.y);
         this.scene.add(g);
         this.padMarkers.set(pad.id, g);
-        m = g;
       }
-      m.visible = !taken.has(pad.id);
     }
     for (const [id, m] of this.padMarkers) {
       if (!live.has(id)) {
@@ -591,28 +557,27 @@ export class SceneManager {
     }
   }
 
-  private syncPatches(patches: ResourcePatch[]) {
+  private syncPatches(patches: MatchView['patches']) {
     for (const p of patches) {
       let v = this.patches.get(p.id);
       if (!v) {
-        v = BuildingMeshFactory.createResourcePatch(p.radius, p.resource === 'crystal');
-        v.root.position.set(p.pos.x, 0, p.pos.y);
+        v = BuildingMeshFactory.createResourcePatch(p.r, p.crystal);
+        v.root.position.set(p.x, 0, p.y);
         this.scene.add(v.root);
         this.patches.set(p.id, v);
       }
-      const ratio = p.metalRemaining / p.maxMetal;
-      const visibleCount = Math.ceil(v.crystals.length * ratio);
+      const visibleCount = Math.ceil(v.crystals.length * p.left);
       v.crystals.forEach((c, i) => (c.visible = i < visibleCount));
     }
   }
 
-  private syncScrap(scraps: ScrapWreckage[]) {
+  private syncScrap(scraps: MatchView['scrap']) {
     const alive = new Set<string>();
     for (const s of scraps) {
       alive.add(s.id);
       if (!this.scraps.has(s.id)) {
         const g = BuildingMeshFactory.createScrap(TEAM_COLORS.player);
-        g.position.set(s.pos.x, 0, s.pos.y);
+        g.position.set(s.x, 0, s.y);
         this.scene.add(g);
         this.scraps.set(s.id, g);
       }
@@ -627,7 +592,7 @@ export class SceneManager {
     }
   }
 
-  private syncProjectiles(list: Projectile[], fogged: (team: Team, x: number, y: number) => boolean) {
+  private syncProjectiles(list: RenderShot[]) {
     const alive = new Set<string>();
     for (const p of list) {
       alive.add(p.id);
@@ -641,9 +606,8 @@ export class SceneManager {
         this.projectiles.set(p.id, mesh);
       }
       const arc = p.kind === 'explosive' ? Math.sin(p.progress * Math.PI) * 4 : 0;
-      mesh.position.set(p.pos.x, 1.6 + arc, p.pos.y);
-      mesh.rotation.y = -Math.atan2(p.to.y - p.from.y, p.to.x - p.from.x);
-      mesh.visible = !fogged(p.team, p.pos.x, p.pos.y);
+      mesh.position.set(p.x, 1.6 + arc, p.y);
+      mesh.rotation.y = -p.angle;
     }
     for (const [id, m] of this.projectiles) {
       if (!alive.has(id)) {

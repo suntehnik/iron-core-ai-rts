@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { GAME_BALANCE } from '../src/config/balance';
-import { GameState } from '../src/engine/GameState';
-import { CombatUnit } from '../src/types/game';
+import { GAME_BALANCE } from '../shared/config/balance';
+import { GameState } from '../server/engine/GameState';
+import { CombatUnit } from '../shared/types/game';
 
 function woundedUnit(state: GameState, x: number, hpShare: number): CombatUnit {
   state.spawnCombatBot('player', { x, y: 30 }, state.teams.player.design, 99);

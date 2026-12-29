@@ -1,0 +1,26 @@
+# docker compose up --build -d   →  http://localhost:8787
+name: iron-core
+services:
+  game:
+    build: .
+    image: iron-core
+    ports:
+      - "${GAME_PORT:-8787}:8787"
+    # the model and other settings; without the file the agents follow built-in rules
+    env_file:
+      - path: .env.docker
+        required: false
+    environment:
+      PORT: 8787
+      DATABASE: /data/ironcore.db
+    volumes:
+      - data:/data
+    # a model server on this computer: LLM_BASE_URL=http://host.docker.internal:8000/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  data:

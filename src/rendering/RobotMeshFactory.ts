@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RobotDesign } from '../types/robot';
+import { RobotDesign } from '../../shared/types/robot';
 import { PALETTE, box, cyl, glow, part, sphere, toon } from './toon';
 
 export interface TeamPalette {
@@ -23,7 +23,7 @@ export interface RobotRig {
 }
 
 export class RobotMeshFactory {
-  public static createRobot(design: RobotDesign, team: TeamPalette): RobotRig {
+  public static createRobot(design: Pick<RobotDesign, 'chassisId' | 'modules'>, team: TeamPalette): RobotRig {
     const root = new THREE.Group();
     const body = new THREE.Group();
     root.add(body);

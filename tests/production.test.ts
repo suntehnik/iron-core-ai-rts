@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { AIDirector } from '../src/ai/AIDirector';
-import { GAME_BALANCE, PAD_BUILDINGS } from '../src/config/balance';
-import { localEngineer } from '../src/ai/fallbacks';
-import { normalizeActions } from '../src/ai/parsing';
-import { commanderUserPrompt } from '../src/ai/prompts';
-import { englishPrompts } from '../src/ai/promptsEn';
-import { GameState } from '../src/engine/GameState';
-import { RobotBuilder } from '../src/engine/RobotBuilder';
-import { RobotDesign } from '../src/types/robot';
+import { AIDirector } from '../server/ai/AIDirector';
+import { GAME_BALANCE, PAD_BUILDINGS } from '../shared/config/balance';
+import { localEngineer } from '../server/ai/fallbacks';
+import { normalizeActions } from '../server/ai/parsing';
+import { commanderUserPrompt } from '../server/ai/prompts';
+import { englishPrompts } from '../server/ai/promptsEn';
+import { GameState } from '../server/engine/GameState';
+import { RobotBuilder } from '../server/engine/RobotBuilder';
+import { RobotDesign } from '../shared/types/robot';
 
 const step = (s: GameState, sec: number) => {
   for (let t = 0; t < sec; t += 1 / 20) s.update(1 / 20);

@@ -17,17 +17,16 @@ import {
   chassisName,
   partDescription,
   partName,
-} from "../config/catalog";
-import { describeAction } from "../ai/parsing";
-import { RobotBuilder } from "../engine/RobotBuilder";
-import { GameController } from "../game/GameController";
-import { AgentId } from "../types/agent";
-import { ModuleCategory } from "../types/robot";
+} from "../../shared/config/catalog";
+import { ORDER_MAX } from "../../shared/protocol";
+import { GameClient } from "../game/GameClient";
+import { AgentId } from "../../shared/types/agent";
+import { ModuleCategory } from "../../shared/types/robot";
 import { EngineerPortrait, TacticianPortrait } from "./Portraits";
 import { RobotVisualizer } from "./RobotVisualizer";
 import { TrialPanel } from "./TrialPanel";
 import { StatBar, fmtCoins } from "./ui";
-import { MessageKey, t } from "../i18n";
+import { MessageKey, t } from "../../shared/i18n";
 
 const QUICK: Record<AgentId, MessageKey[]> = {
   engineer: [
@@ -55,23 +54,22 @@ const CAT_ICON: Record<ModuleCategory, React.ReactNode> = {
 };
 
 /** One persistent agent workspace. Only its body scrolls; orders and approval stay on screen. */
-export const AgentConsole: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
+export const AgentConsole: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
   const [drafts, setDrafts] = useState<Record<AgentId, string>>({
     engineer: "",
     tactician: "",
   });
+  const view = ctrl.view!;
   const agent = ctrl.activeAgent,
-    proposal = ctrl.proposal;
-  const current = ctrl.state.teams.player.design,
-    shown = proposal?.design ?? current;
-  const curStats = RobotBuilder.calculateStats(current),
-    nextStats = proposal?.stats ?? null;
-  const shownStats = nextStats ?? curStats,
-    curBars = RobotBuilder.bars(curStats),
-    nextBars = nextStats ? RobotBuilder.bars(nextStats) : null;
-  const busy = ctrl.director.busy[agent],
+    proposal = view.proposal;
+  const next = proposal?.design ?? null,
+    shownView = next ?? view.serial,
+    shown = shownView.design;
+  const curBars = view.serial.bars,
+    nextBars = next?.bars;
+  const busy = view.busy[agent],
     voice = ctrl.voice;
-  const chat = ctrl.chat
+  const chat = view.chat
     .filter((m) =>
       m.role === "commander"
         ? m.to === agent
@@ -87,7 +85,7 @@ export const AgentConsole: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
     e.preventDefault();
     const order = drafts[agent].trim();
     if (!order || busy) return;
-    void ctrl.sendOrder(order);
+    ctrl.sendOrder(order);
     setDrafts((d) => ({ ...d, [agent]: "" }));
   };
   return (
@@ -115,34 +113,33 @@ export const AgentConsole: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
                 <strong>{shown.name}</strong>
                 <span>
                   {t("console.costLine", {
-                    metal: shownStats.metalCost,
-                    comp: shownStats.componentCost,
-                    sec: shownStats.buildTimeSec,
+                    metal: shownView.metal,
+                    comp: shownView.components,
+                    sec: shownView.buildSec,
                   })}
                 </span>
                 <b className="text-amber-200">{t("console.proposal")}</b>
               </div>
             </div>
             <div className="proposal-diff">
-              {nextStats &&
-                RobotBuilder.diff(curStats, nextStats).map((d) => (
-                  <div key={d}>{d}</div>
-                ))}
+              {proposal.diff.map((d) => (
+                <div key={d}>{d}</div>
+              ))}
             </div>
             <p className="design-cost">
               {t("console.costLine", {
-                metal: shownStats.metalCost,
-                comp: shownStats.componentCost,
-                sec: shownStats.buildTimeSec,
+                metal: shownView.metal,
+                comp: shownView.components,
+                sec: shownView.buildSec,
               })}
-              {ctrl.state.crystals && shownStats.crystalCost > 0
-                ? ` · ${t("console.crystals", { n: shownStats.crystalCost })}`
+              {shownView.crystals > 0
+                ? ` · ${t("console.crystals", { n: shownView.crystals })}`
                 : ""}
             </p>
             {proposal.actions.length > 0 && (
               <ul className="proposal-orders">
                 {proposal.actions.map((a, i) => (
-                  <li key={i}>{describeAction(a)}</li>
+                  <li key={i}>{a}</li>
                 ))}
               </ul>
             )}
@@ -207,17 +204,17 @@ export const AgentConsole: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
           />
           <p>
             {t("console.costLine", {
-              metal: shownStats.metalCost,
-              comp: shownStats.componentCost,
-              sec: shownStats.buildTimeSec,
+              metal: shownView.metal,
+              comp: shownView.components,
+              sec: shownView.buildSec,
             })}
           </p>
           <p>
-            {shownStats.mass}/{shownStats.maxMass} {t("unit.kg")} ·{" "}
-            {shownStats.powerDraw}/{shownStats.powerOutput} {t("unit.kw")}
+            {shownView.mass}/{shownView.maxMass} {t("unit.kg")} ·{" "}
+            {shownView.powerDraw}/{shownView.powerOutput} {t("unit.kw")}
           </p>
           <div className="module-slots">
-            {Array.from({ length: shownStats.maxSlots }, (_, i) => {
+            {Array.from({ length: shownView.slots }, (_, i) => {
               const m = MODULES_CATALOG[shown.modules[i]];
               return (
                 <span
@@ -248,12 +245,6 @@ export const AgentConsole: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
                 className={m.role === "commander" ? "commander-message" : ""}
               >
                 {m.text}
-                {m.source && m.source !== "local" && (
-                  <small>
-                    {" "}
-                    [{m.source === "llm" ? "LLM" : t("console.local")}]
-                  </small>
-                )}
               </p>
             ))}
           </div>
@@ -263,7 +254,7 @@ export const AgentConsole: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
             <button
               key={q}
               disabled={busy}
-              onClick={() => void ctrl.sendOrder(t(q), agent, "quick")}
+              onClick={() => ctrl.sendOrder(t(q), agent, "quick")}
             >
               {t(q)}
             </button>
@@ -298,6 +289,7 @@ export const AgentConsole: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
                   ? "console.placeholderEngineer"
                   : "console.placeholderTactician",
               )}
+              maxLength={ORDER_MAX}
               value={drafts[agent]}
               onChange={(e) =>
                 setDrafts((d) => ({ ...d, [agent]: e.target.value }))
@@ -327,8 +319,8 @@ export const AgentConsole: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
               <button
                 onClick={() => ctrl.startTrial()}
                 disabled={
-                  ctrl.trial?.proposalId === proposal.id &&
-                  ctrl.trial.status === "running"
+                  view.trial?.proposalId === proposal.id &&
+                  view.trial.status === "running"
                 }
                 title={t("console.trialHint")}
               >
@@ -348,19 +340,10 @@ export const AgentConsole: React.FC<{ ctrl: GameController }> = ({ ctrl }) => {
     </div>
   );
 };
-function lastCallLine(ctrl: GameController, agent: AgentId): string {
-  const c = ctrl.director.lastCall[agent];
-  if (!c)
-    return ctrl.director.cloudEnabled()
-      ? t("console.online")
-      : t("console.noCloud");
-  if (c.source === "llm")
-    return t("console.callLine", {
-      model: c.model ?? "LLM",
-      s: (c.latencyMs / 1000).toFixed(1),
-      coins: fmtCoins(c.coins),
-    });
-  return c.error
-    ? t("console.localWhy", { why: c.error })
-    : t("console.localCopro");
+/** What the last answer cost, or just that the agent is there. */
+function lastCallLine(ctrl: GameClient, agent: AgentId): string {
+  const last = [...ctrl.view!.chat].reverse().find((m) => m.role === agent);
+  return last?.coins
+    ? t("console.lastCost", { coins: fmtCoins(last.coins) })
+    : t("console.online");
 }

@@ -1,0 +1,17 @@
+# Only what the build needs; above all no secrets and no database
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!index.html
+!vite.config.ts
+!vite.server.config.ts
+!tailwind.config.js
+!postcss.config.js
+!.browserslistrc
+!public
+!src
+!shared
+!server
+**/.DS_Store
+**/.env*

@@ -24,15 +24,12 @@ describe('phone browser vs native wrapper', () => {
     }
   });
 
-  it('the Android system WebView, a wrapper that marks its user agent, and the iOS bridge are apps', () => {
+  it('the Android system WebView, and a wrapper that marks its user agent are apps', () => {
     browser(UA.androidWebView);
     expect(inNativeApp()).toBe(true);
     browser(UA.wrapperMark);
     expect(inNativeApp()).toBe(true);
     browser(UA.wrapperMarkOnly);
-    expect(inNativeApp()).toBe(true);
-    browser(UA.iPhoneSafari);
-    vi.stubGlobal('webkit', { messageHandlers: { ironcoreLLM: { postMessage: async () => null } } });
     expect(inNativeApp()).toBe(true);
   });
 

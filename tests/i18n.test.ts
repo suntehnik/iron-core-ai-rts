@@ -1,32 +1,29 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AIDirector } from '../src/ai/AIDirector';
-import { parseCostLimitPct } from '../src/ai/prompts';
-import { refreshNativeStatus } from '../src/ai/llm/nativeBridge';
-import { initialDesign } from '../src/config/balance';
-import { CHASSIS_IDS, MODULE_IDS, chassisDescription, chassisName, partDescription, partName } from '../src/config/catalog';
-import { commanderName } from '../src/config/commanders';
-import { GameState } from '../src/engine/GameState';
-import { DEFAULT_SETTINGS, GameController } from '../src/game/GameController';
-import { Entry, LANGS, Lang, getLanguage, languageFromLocale, setLanguage, t } from '../src/i18n';
-import { enAgents, itAgents, ruAgents } from '../src/i18n/dict/agents';
-import { enCatalog, itCatalog, ruCatalog } from '../src/i18n/dict/catalog';
-import { enGame, itGame, ruGame } from '../src/i18n/dict/game';
-import { enHud, itHud, ruHud } from '../src/i18n/dict/hud';
-import { LLMSettings } from '../src/types/agent';
+import { parseCostLimitPct } from '../server/ai/prompts';
+import { initialDesign } from '../shared/config/balance';
+import { CHASSIS_IDS, MODULE_IDS, chassisDescription, chassisName, partDescription, partName } from '../shared/config/catalog';
+import { commanderName } from '../shared/config/commanders';
+import { GameState } from '../server/engine/GameState';
+import { Table } from './harness';
+import { Entry, LANGS, Lang, getLanguage, languageFromLocale, setLanguage, t } from '../shared/i18n';
+import { enAgents, itAgents, ruAgents } from '../shared/i18n/dict/agents';
+import { enArena, itArena, ruArena } from '../shared/i18n/dict/arena';
+import { enCatalog, itCatalog, ruCatalog } from '../shared/i18n/dict/catalog';
+import { enGame, itGame, ruGame } from '../shared/i18n/dict/game';
+import { enHud, itHud, ruHud } from '../shared/i18n/dict/hud';
 
 const DICTS: Record<Lang, Record<string, Entry>> = {
-  ru: { ...ruHud, ...ruGame, ...ruAgents, ...ruCatalog },
-  en: { ...enHud, ...enGame, ...enAgents, ...enCatalog },
-  it: { ...itHud, ...itGame, ...itAgents, ...itCatalog },
+  ru: { ...ruHud, ...ruGame, ...ruAgents, ...ruCatalog, ...ruArena },
+  en: { ...enHud, ...enGame, ...enAgents, ...enCatalog, ...enArena },
+  it: { ...itHud, ...itGame, ...itAgents, ...itCatalog, ...itArena },
 };
 
 const placeholders = (e: Entry) =>
   [...new Set((typeof e === 'string' ? [e] : Object.values(e)).flatMap(s => [...(s ?? '').matchAll(/\{(\w+)\}/g)].map(m => m[1])))].sort();
 
-afterEach(async () => {
+afterEach(() => {
   setLanguage('ru');
   vi.unstubAllGlobals();
-  await refreshNativeStatus();
 });
 
 describe('dictionaries', () => {
@@ -84,17 +81,17 @@ describe('language choice', () => {
     expect(languageFromLocale(undefined)).toBe('en');
   });
 
-  it('on the start screen the switch rebuilds the waiting match and remembers the choice', () => {
-    const store = new Map<string, string>();
-    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
-    const ctrl = new GameController();
-    const ruName = ctrl.state.teams.player.design.name;
+  it('on the start screen the switch rebuilds the waiting match and remembers the choice', async () => {
+    const box = new Map<string, string>();
+    const ctrl = await new Table().join(box);
+    const ruName = ctrl.view!.serial.design.name;
     ctrl.setLanguage('en');
     expect(getLanguage()).toBe('en');
-    expect(store.get('ironcore_lang')).toBe('en');
-    expect(ctrl.state.teams.player.design.name).not.toBe(ruName);
-    expect(ctrl.chat).toHaveLength(1);
-    expect(ctrl.chat[0].text).toContain(ctrl.state.teams.player.design.name);
+    expect(box.get('ironcore_lang')).toBe('en');
+    const { name } = ctrl.view!.serial.design;
+    expect(name).not.toBe(ruName);
+    expect(ctrl.view!.chat).toHaveLength(1);
+    expect(ctrl.view!.chat[0].text).toContain(name);
   });
 
   it('the cost cap is understood in every language', () => {
@@ -105,38 +102,5 @@ describe('language choice', () => {
     expect(parseCostLimitPct('costo al massimo 20 per cento in più')).toBe(20);
     expect(parseCostLimitPct('make it faster')).toBeNull();
     expect(parseCostLimitPct('rendilo più veloce')).toBeNull();
-  });
-});
-
-describe('agents in the English and Italian game', () => {
-  const device: LLMSettings = { ...DEFAULT_SETTINGS, provider: 'device', apiKey: '', model: 'apple-on-device', baseUrl: '', autoSpeakResponse: false, soundMuted: true };
-
-  it('the on-device engineer is asked to answer in Italian, with no translation either way', async () => {
-    const ops: string[] = [];
-    const prompts: { system: string; user: string }[] = [];
-    vi.stubGlobal('webkit', {
-      messageHandlers: {
-        ironcoreLLM: {
-          postMessage: async (m: { op: string; system?: string; user?: string }) => {
-            ops.push(m.op);
-            if (m.op === 'status') return { available: true, translation: 'installed', contextSize: 4096 };
-            prompts.push({ system: m.system ?? '', user: m.user ?? '' });
-            const reply = { reply: 'Più corazza, gambe più lente.', design: { name: 'Bastione', chassis: 'medium_tracked', modules: ['reinforced_steel', 'autocannon_20mm'], role: 'frontline' }, actions: [], costLimitPct: null, compromise: 'velocità' };
-            return { text: JSON.stringify(reply), tokensIn: 300, tokensOut: 40, estimated: false };
-          },
-        },
-      },
-    });
-    await refreshNativeStatus();
-    setLanguage('it');
-    const chat: string[] = [];
-    const d = new AIDirector(device, { chat: m => chat.push(m.text), proposal() {}, tactical() {}, intercept() {}, changed() {} });
-    await d.sendEngineerOrder(new GameState(), 'Metti più corazza');
-    expect(ops).not.toContain('translate');
-    expect(prompts[0].system).toContain('in Italian');
-    expect(prompts[0].system + prompts[0].user).not.toMatch(/[⟦⟧]/);
-    expect(prompts[0].user).toContain('"Metti più corazza"');
-    expect(d.pendingProposal?.design?.name).toBe('Bastione');
-    expect(chat[chat.length - 1]).toBe('Più corazza, gambe più lente. Compromesso: velocità.');
   });
 });

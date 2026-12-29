@@ -1,12 +1,14 @@
+import { MapSpec } from '../shared/terrain/mapSpec';
+import { mulberry32 } from '../shared/terrain/random';
+import { LLMSettings } from '../server/ai/types';
 import { describe, expect, it } from 'vitest';
-import { GAME_BALANCE, buildingSlot } from '../src/config/balance';
-import { AIDirector } from '../src/ai/AIDirector';
-import { GameState } from '../src/engine/GameState';
-import { DEFAULT_MAP, MapSpec, PASSAGE_CLEARANCE, mulberry32 } from '../src/engine/terrain/MapGenerator';
-import { Pathfinder, reachableCells } from '../src/engine/terrain/Pathfinding';
-import { TERRAIN_CODE, TerrainGrid } from '../src/engine/terrain/TerrainGrid';
-import { LLMSettings } from '../src/types/agent';
-import { CombatUnit, Team, Vector2D } from '../src/types/game';
+import { GAME_BALANCE, buildingSlot } from '../shared/config/balance';
+import { AIDirector } from '../server/ai/AIDirector';
+import { GameState } from '../server/engine/GameState';
+import { DEFAULT_MAP, PASSAGE_CLEARANCE } from '../server/engine/terrain/MapGenerator';
+import { Pathfinder, reachableCells } from '../server/engine/terrain/Pathfinding';
+import { TERRAIN_CODE, TerrainGrid } from '../shared/terrain/TerrainGrid';
+import { CombatUnit, Team, Vector2D } from '../shared/types/game';
 
 const W = GAME_BALANCE.MAP_WIDTH;
 const H = GAME_BALANCE.MAP_HEIGHT;

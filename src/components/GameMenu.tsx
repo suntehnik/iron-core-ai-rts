@@ -3,6 +3,7 @@ import {
   Maximize,
   Minimize,
   Coins,
+  Flag,
   Play,
   RotateCcw,
   Settings,
@@ -11,16 +12,18 @@ import {
   X,
 } from "lucide-react";
 import { useFullscreen, toggleFullscreen } from "./device";
-import { GameController, TIME_SCALES } from "../game/GameController";
+import { TIME_SCALES } from "../../shared/protocol";
+import { GameClient } from "../game/GameClient";
 import { LanguageSwitch } from "./ui";
-import { t } from "../i18n";
+import { t } from "../../shared/i18n";
 
 export const GameMenu: React.FC<{
-  ctrl: GameController;
+  ctrl: GameClient;
   onSettings: () => void;
   onCoins: () => void;
 }> = ({ ctrl, onSettings, onCoins }) => {
   const fullscreen = useFullscreen();
+  const arena = ctrl.mode === "arena";
   const [confirm, setConfirm] = useState<"restart" | "exit" | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -82,11 +85,11 @@ export const GameMenu: React.FC<{
         </header>
         {confirm ? (
           <div className="menu-confirm">
-            <p>{t("layout.confirm")}</p>
+            <p>{t(arena ? "arena.surrenderConfirm" : "layout.confirm")}</p>
             <button
               className="danger"
               onClick={() =>
-                confirm === "restart" ? ctrl.restart() : ctrl.leaveMatch()
+                arena ? ctrl.surrender() : confirm === "restart" ? ctrl.restart() : ctrl.leaveMatch()
               }
             >
               {t("layout.yes")}
@@ -114,15 +117,15 @@ export const GameMenu: React.FC<{
               {t("layout.ai")}
             </button>
             <button onClick={() => ctrl.toggleMute()}>
-              {ctrl.settings.soundMuted ? <VolumeX /> : <Volume2 />}
-              {t(ctrl.settings.soundMuted ? "top.soundOn" : "top.soundOff")}
+              {ctrl.muted ? <VolumeX /> : <Volume2 />}
+              {t(ctrl.muted ? "top.soundOn" : "top.soundOff")}
             </button>
             {ctrl.mode === "spectator" && (
               <div className="speed-controls">
                 {TIME_SCALES.map((k) => (
                   <button
                     key={k}
-                    aria-pressed={ctrl.timeScale === k}
+                    aria-pressed={ctrl.view?.timeScale === k}
                     onClick={() => ctrl.setTimeScale(k)}
                   >
                     ×{k}
@@ -134,12 +137,15 @@ export const GameMenu: React.FC<{
               value={ctrl.language}
               onChange={(lang) => ctrl.setLanguage(lang)}
             />
-            <button onClick={() => setConfirm("restart")}>
-              <RotateCcw />
-              {t("layout.restart")}
-            </button>
+            {!arena && (
+              <button onClick={() => setConfirm("restart")}>
+                <RotateCcw />
+                {t("layout.restart")}
+              </button>
+            )}
             <button className="danger-text" onClick={() => setConfirm("exit")}>
-              {t("layout.exit")}
+              {arena && <Flag />}
+              {t(arena ? "arena.surrender" : "layout.exit")}
             </button>
           </div>
         )}

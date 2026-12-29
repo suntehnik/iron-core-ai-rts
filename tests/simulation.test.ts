@@ -1,7 +1,7 @@
+import { LLMSettings } from '../server/ai/types';
 import { describe, expect, it } from 'vitest';
-import { GameState } from '../src/engine/GameState';
-import { AIDirector } from '../src/ai/AIDirector';
-import { LLMSettings } from '../src/types/agent';
+import { GameState } from '../server/engine/GameState';
+import { AIDirector } from '../server/ai/AIDirector';
 
 const offline: LLMSettings = {
   provider: 'offline', apiKey: '', model: '', baseUrl: '',

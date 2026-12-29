@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { localCommanderDecision, localEngineer } from '../src/ai/fallbacks';
-import { normalizeActions } from '../src/ai/parsing';
-import { commanderUserPrompt, compactCatalog, engineerUserPrompt } from '../src/ai/prompts';
-import { ARTILLERY, CRYSTAL, GAME_BALANCE, PAD_BUILDINGS } from '../src/config/balance';
-import { levelConfig } from '../src/config/levels';
-import { GameState } from '../src/engine/GameState';
-import { TERRAIN_CODE, TerrainGrid } from '../src/engine/terrain/TerrainGrid';
-import { Building, CombatUnit, HarvesterUnit, Team } from '../src/types/game';
-import { RobotDesign } from '../src/types/robot';
+import { localCommanderDecision, localEngineer } from '../server/ai/fallbacks';
+import { normalizeActions } from '../server/ai/parsing';
+import { commanderUserPrompt, compactCatalog, engineerUserPrompt } from '../server/ai/prompts';
+import { ARTILLERY, CRYSTAL, GAME_BALANCE, PAD_BUILDINGS } from '../shared/config/balance';
+import { levelConfig } from '../shared/config/levels';
+import { GameState } from '../server/engine/GameState';
+import { TERRAIN_CODE, TerrainGrid } from '../shared/terrain/TerrainGrid';
+import { Building, CombatUnit, HarvesterUnit, Team } from '../shared/types/game';
+import { RobotDesign } from '../shared/types/robot';
 
 const W = GAME_BALANCE.MAP_WIDTH;
 const H = GAME_BALANCE.MAP_HEIGHT;

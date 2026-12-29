@@ -1,11 +1,11 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { TEAM_COLORS } from '../config/balance';
+import { TEAM_COLORS } from '../../shared/config/balance';
 import { RobotMeshFactory } from '../rendering/RobotMeshFactory';
-import { RobotDesign } from '../types/robot';
+import { RobotDesign } from '../../shared/types/robot';
 
 /** Rotating model preview: the upgrade visibly changes the robot (brief §7). */
-export const RobotVisualizer: React.FC<{ design: RobotDesign; width?: number; height?: number }> = ({ design, width = 150, height = 124 }) => {
+export const RobotVisualizer: React.FC<{ design: Pick<RobotDesign, 'chassisId' | 'modules'>; width?: number; height?: number }> = ({ design, width = 150, height = 124 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const ctx = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; model: THREE.Group | null; raf: number } | null>(null);
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { VisualEffect } from '../types/game';
+import { RenderEffect } from '../game/World';
 import { box, sphere } from './toon';
 
 interface Particle {
@@ -18,27 +18,20 @@ const TEAM_FX: Record<string, string> = { player: '#7ef0ff', enemy: '#ff8a4c', n
 /** Lightweight particle effects: muzzle flashes, sparks, explosions, smoke, debris. */
 export class Effects {
   private particles: Particle[] = [];
-  private lastEffectId = 0;
 
   constructor(private scene: THREE.Scene) {}
 
-  /** Spawns new effects; `show` filters out the ones the viewer must not see (fog of war). */
-  ingest(effects: VisualEffect[], show: (e: VisualEffect) => boolean = () => true) {
-    for (const e of effects) {
-      if (e.id <= this.lastEffectId) continue;
-      this.lastEffectId = e.id;
-      if (show(e)) this.spawn(e);
-    }
+  spawn(effects: RenderEffect[]) {
+    for (const e of effects) this.play(e);
   }
 
   reset() {
     for (const p of this.particles) this.remove(p);
     this.particles = [];
-    this.lastEffectId = 0;
   }
 
-  private spawn(e: VisualEffect) {
-    const pos = new THREE.Vector3(e.pos.x, 1.2, e.pos.y);
+  private play(e: RenderEffect) {
+    const pos = new THREE.Vector3(e.x, 1.2, e.y);
     const teamColor = TEAM_FX[e.team] ?? TEAM_FX.neutral;
     switch (e.type) {
       case 'muzzle':

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { INITIAL_ENEMY_DESIGN, INITIAL_PLAYER_DESIGN } from '../src/config/balance';
-import { pickTrialOpponent, runDesignTrial, simulateSkirmish, trialVerdict, unitCost } from '../src/engine/DesignTrial';
-import { GameState } from '../src/engine/GameState';
-import { RobotDesign } from '../src/types/robot';
+import { INITIAL_ENEMY_DESIGN, INITIAL_PLAYER_DESIGN } from '../shared/config/balance';
+import { pickTrialOpponent, runDesignTrial, simulateSkirmish, trialVerdict, unitCost } from '../server/engine/DesignTrial';
+import { GameState } from '../server/engine/GameState';
+import { RobotDesign } from '../shared/types/robot';
 
 const design = (name: string, chassisId: RobotDesign['chassisId'], modules: string[]): RobotDesign => ({
   ...INITIAL_PLAYER_DESIGN,

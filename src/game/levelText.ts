@@ -1,6 +1,6 @@
-import { chassisName } from '../config/catalog';
-import { LevelConfig } from '../config/levels';
-import { MessageKey, t } from '../i18n';
+import { chassisName } from '../../shared/config/catalog';
+import { LevelConfig } from '../../shared/config/levels';
+import { MessageKey, t } from '../../shared/i18n';
 
 /** "Marsh", or "Endless 9" past the campaign. */
 export function levelName(cfg: LevelConfig): string {

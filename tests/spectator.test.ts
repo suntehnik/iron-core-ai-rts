@@ -1,10 +1,10 @@
+import { LLMSettings } from '../server/ai/types';
 import { describe, expect, it } from 'vitest';
-import { AIBilling } from '../src/ai/AIBilling';
-import { AIDirector, GameMode } from '../src/ai/AIDirector';
-import { commanderSystem } from '../src/ai/prompts';
-import { GameState } from '../src/engine/GameState';
-import { LLMSettings } from '../src/types/agent';
-import { Team } from '../src/types/game';
+import { AIBilling } from '../server/ai/AIBilling';
+import { AIDirector, GameMode } from '../server/ai/AIDirector';
+import { commanderSystem } from '../server/ai/prompts';
+import { GameState } from '../server/engine/GameState';
+import { Team } from '../shared/types/game';
 
 const offline: LLMSettings = {
   provider: 'offline', apiKey: '', model: '', baseUrl: '',

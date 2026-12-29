@@ -1,15 +1,15 @@
-import { PRIORITIES, RANGES, STANCES } from '../ai/parsing';
-import { PAD_BUILDINGS } from '../config/balance';
-import { CHASSIS_IDS } from '../config/catalog';
-import { PROVIDER_ORDER } from '../config/llmProviders';
-import { LANGS } from '../i18n/core';
-import { BuildingType, PadBuildingType } from '../types/game';
-import { ChassisType } from '../types/robot';
+import { PRIORITIES, RANGES, STANCES } from '../../shared/labels';
+import { PAD_BUILDINGS } from '../../shared/config/balance';
+import { CHASSIS_IDS } from '../../shared/config/catalog';
+import { COIN_PACKS, CoinPackId } from '../../shared/config/coins';
+import { LANGS } from '../../shared/i18n/core';
+import { BuildingType, PadBuildingType } from '../../shared/types/game';
+import { ChassisType } from '../../shared/types/robot';
 
 /**
  * Every analytics event the game may send and every parameter it may carry. A value is a number, a
- * boolean or a string from a fixed list, so free text (chat, orders, commander instructions, model
- * replies and taunts, model names, base URLs, keys) cannot reach analytics: the types refuse it at
+ * boolean or a string from a fixed list, so free text (chat, orders, commander instructions, agents'
+ * answers and taunts, call signs) cannot reach analytics: the types refuse it at
  * compile time and validateEvent() at run time. The table in README «Аналитика» explains each event.
  */
 
@@ -35,17 +35,11 @@ const bool: BoolSpec = { kind: 'bool' };
 const oneOf = <T extends string>(values: readonly T[]): EnumSpec<T> => ({ kind: 'enum', values });
 const optional = <S extends ParamSpec>(spec: S): S & { optional: true } => ({ ...spec, optional: true });
 
-export const MODES = ['human', 'spectator'] as const;
-/** The provider as a kind: no LLM, the on-device model, a server on this machine or network, the dev proxy, a cloud API. */
-export const PROVIDER_KINDS = ['none', 'device', 'local', 'proxy', 'cloud'] as const;
+export const MODES = ['human', 'spectator', 'arena'] as const;
 /** 'won'/'lost' are for the teal side (the player; the teal AI in AI vs AI); 'closed' — the tab was closed mid-match. */
 export const OUTCOMES = ['won', 'lost', 'restart', 'quit', 'closed'] as const;
 /** Match length in game time. */
 export const DURATION_BUCKETS = ['0-2m', '2-5m', '5-10m', '10-15m', '15-20m', '20-30m', '30m+'] as const;
-/** Mean latency of the successful LLM calls of a match. */
-export const LATENCY_BUCKETS = ['none', '0-1s', '1-3s', '3-10s', '10-30s', '30s+'] as const;
-/** How an LLM call ended: 'ok' or the kind of failure (never the error text). */
-export const LLM_RESULTS = ['ok', 'not_configured', 'no_coins', 'network', 'timeout', 'parse', 'auth', 'rate_limit', 'server', 'http', 'device'] as const;
 export const VOICE_RESULTS = ['final', 'stopped', 'denied', 'error', 'unsupported', 'no_coins'] as const;
 export const PLAN_FIELDS = ['stance', 'range', 'target', 'retreat', 'guard', 'revert'] as const;
 const BUILT: readonly Exclude<BuildingType, 'command_center'>[] = ['factory', 'power_plant', ...(Object.keys(PAD_BUILDINGS) as PadBuildingType[])];
@@ -53,24 +47,19 @@ const BUILT: readonly Exclude<BuildingType, 'command_center'>[] = ['factory', 'p
 const COUNT = int(0, 1_000_000);
 const LEVEL = int(1, 100_000);
 const AGENT = oneOf(['engineer', 'tactician'] as const);
-const SOURCE = oneOf(['llm', 'fallback'] as const);
-const PROVIDER = oneOf(PROVIDER_ORDER);
-const PROVIDER_KIND = oneOf(PROVIDER_KINDS);
 
 export const EVENTS = {
   match_start: {
     mode: oneOf(MODES),
-    level: LEVEL,
+    /** absent in the arena */
+    level: optional(LEVEL),
     endless: bool,
     lang: oneOf(LANGS),
-    provider: PROVIDER,
-    provider_kind: PROVIDER_KIND,
-    llm_ready: bool,
-    enemy_llm: bool,
   },
   match_end: {
     mode: oneOf(MODES),
-    level: LEVEL,
+    /** absent in the arena */
+    level: optional(LEVEL),
     endless: bool,
     outcome: oneOf(OUTCOMES),
     duration: oneOf(DURATION_BUCKETS),
@@ -79,36 +68,12 @@ export const EVENTS = {
     kills: COUNT,
     harvesters_lost: COUNT,
   },
-  /** LLM use of one match, sent once at its end (never per call). */
-  llm_match: {
-    mode: oneOf(MODES),
-    level: LEVEL,
-    provider: PROVIDER,
-    provider_kind: PROVIDER_KIND,
-    calls: COUNT,
-    errors: COUNT,
-    fallback_pct: int(0, 100),
-    latency: oneOf(LATENCY_BUCKETS),
-    err_network: COUNT,
-    err_timeout: COUNT,
-    err_parse: COUNT,
-    err_auth: COUNT,
-    err_rate_limit: COUNT,
-    err_server: COUNT,
-    err_http: COUNT,
-    err_device: COUNT,
-    err_not_configured: COUNT,
-    err_no_coins: COUNT,
-    orders: COUNT,
-    orders_queued: COUNT,
-    orders_refused: COUNT,
-  },
   campaign_progress: { level: LEVEL, unlocked: LEVEL },
   level_pick: { level: LEVEL, unlocked: LEVEL },
   agent_order: { agent: AGENT, input: oneOf(['text', 'voice', 'quick'] as const) },
-  proposal_decision: { decision: oneOf(['confirm', 'cancel'] as const), source: SOURCE, has_design: bool, actions: int(0, 50) },
-  design_change: { chassis: oneOf(CHASSIS_IDS as ChassisType[]), source: SOURCE },
-  design_trial: { cached: bool },
+  proposal_decision: { decision: oneOf(['confirm', 'cancel'] as const), has_design: bool, actions: int(0, 50) },
+  design_change: { chassis: oneOf(CHASSIS_IDS as ChassisType[]) },
+  design_trial: {},
   plan_change: {
     field: oneOf(PLAN_FIELDS),
     stance: optional(oneOf(STANCES)),
@@ -118,7 +83,9 @@ export const EVENTS = {
   building_built: { building: oneOf(BUILT) },
   voice_input: { result: oneOf(VOICE_RESULTS) },
   language_change: { lang: oneOf(LANGS), in_match: bool },
-  llm_test: { provider: PROVIDER, provider_kind: PROVIDER_KIND, result: oneOf(LLM_RESULTS) },
+  arena_lobby: { action: oneOf(['queue', 'room', 'join'] as const) },
+  /** a virtual purchase of game coins (no real money) */
+  coins_added: { pack: oneOf(COIN_PACKS.map(p => p.id) as CoinPackId[]) },
 } satisfies Record<string, Record<string, ParamSpec>>;
 
 /** User properties: segment players by campaign progress. Never a user id. */
@@ -137,8 +104,6 @@ export type UserPropertyName = keyof typeof USER_PROPERTIES;
 export type UserPropertyValue<P extends UserPropertyName> = ValueOf<(typeof USER_PROPERTIES)[P]>;
 export type AnalyticsValue = string | number | boolean;
 export type OutcomeKind = (typeof OUTCOMES)[number];
-export type ProviderKind = (typeof PROVIDER_KINDS)[number];
-export type LLMResult = (typeof LLM_RESULTS)[number];
 export type VoiceResult = (typeof VOICE_RESULTS)[number];
 export type PlanField = (typeof PLAN_FIELDS)[number];
 

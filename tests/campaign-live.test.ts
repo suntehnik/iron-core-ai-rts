@@ -1,13 +1,13 @@
+import { LLMSettings, ProductionProposal } from '../server/ai/types';
 import { describe, expect, it } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import { loadEnv } from 'vite';
-import { AIDirector } from '../src/ai/AIDirector';
-import { levelConfig } from '../src/config/levels';
-import { GameState } from '../src/engine/GameState';
-import { RobotBuilder } from '../src/engine/RobotBuilder';
-import { LLMSettings, ProductionProposal } from '../src/types/agent';
-import { GAME_BALANCE } from '../src/config/balance';
-import { OrderTarget, ProductionAction, Team } from '../src/types/game';
+import { AIDirector } from '../server/ai/AIDirector';
+import { levelConfig } from '../shared/config/levels';
+import { GameState } from '../server/engine/GameState';
+import { RobotBuilder } from '../server/engine/RobotBuilder';
+import { GAME_BALANCE } from '../shared/config/balance';
+import { OrderTarget, ProductionAction, Team } from '../shared/types/game';
 
 // Live campaign check against the OpenAI-compatible endpoint from .env.local. Runs only with LLM_LIVE=1.
 // CAMPAIGN_LIVE_LEVELS=3,5,6 picks the AI-vs-AI levels; CAMPAIGN_LIVE_SEC the game seconds per match;
@@ -18,7 +18,7 @@ const settings: LLMSettings = {
   provider: 'custom',
   apiKey: env.LLM_API_KEY || '',
   model: env.LLM_MODEL || '',
-  baseUrl: env.LLM_PROXY_TARGET || '',
+  baseUrl: env.LLM_BASE_URL || env.LLM_PROXY_TARGET || '',
   enemyUsesLLM: true, autonomousTactics: true, chargeEnemyToPlayer: false,
   autoSpeakResponse: false, matchCoinLimit: 400, soundMuted: true,
 };

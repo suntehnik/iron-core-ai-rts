@@ -1,7 +1,7 @@
+import { mulberry32 } from '../../shared/terrain/random';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { mulberry32 } from '../engine/terrain/MapGenerator';
-import { TERRAIN_CODE, TerrainGrid } from '../engine/terrain/TerrainGrid';
+import { TERRAIN_CODE, TerrainGrid } from '../../shared/terrain/TerrainGrid';
 import { INK, toon } from './toon';
 
 const PX_PER_CELL = 8;
