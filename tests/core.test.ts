@@ -183,6 +183,15 @@ describe('chatJSON against a mock OpenAI-compatible server', () => {
     expect(last.body.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 
+  it('OpenRouter: Qwen answers without reasoning, from the kind of provider the operator prefers', async () => {
+    const conn = { provider: 'openrouter' as const, apiKey: 'k', model: 'qwen/qwen4-35b-a3b', baseUrl: base };
+    await chatJSON(conn, { system: 's', user: 'u', maxTokens: 20 });
+    expect(seen[seen.length - 1].body).toMatchObject({ reasoning: { enabled: false } });
+    expect(seen[seen.length - 1].body.provider).toBeUndefined();
+    await chatJSON({ ...conn, routing: 'throughput' }, { system: 's', user: 'u', maxTokens: 20 });
+    expect(seen[seen.length - 1].body.provider).toEqual({ sort: 'throughput' });
+  });
+
   it('retries once without optional parameters after HTTP 400', async () => {
     failFirstWith400 = true;
     const res = await chatJSON({ provider: 'custom', apiKey: '', model: 'm', baseUrl: base }, { system: 's', user: 'u', maxTokens: 20 });

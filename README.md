@@ -39,6 +39,7 @@ npm start                    # http://localhost:8787
 |---|---|
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | модель для агентов, любой OpenAI-совместимый адрес; старое имя адреса `LLM_PROXY_TARGET` тоже работает |
 | `LLM_PROVIDER` | пресет с адресом и моделью по умолчанию вместо `LLM_BASE_URL` |
+| `LLM_ROUTING` | только для OpenRouter: каких провайдеров предпочитать, `throughput` или `latency` (быстрее, но дороже), `price` (дешевле) |
 | `LLM_CONCURRENCY` | сколько запросов к модели идёт одновременно на весь сервер (8; для локальной модели поставьте 1) |
 | `PORT`, `HOST` | порт (8787) и адрес |
 | `DATABASE` | файл SQLite с игроками и монетами (`data/ironcore.db`) |

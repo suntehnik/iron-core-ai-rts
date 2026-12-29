@@ -6,6 +6,8 @@ export interface LLMConnection {
   apiKey: string;
   model: string;
   baseUrl: string;
+  /** OpenRouter only: which of the companies serving the model to prefer */
+  routing?: 'throughput' | 'latency' | 'price';
 }
 
 export interface LLMRequest {
@@ -134,6 +136,8 @@ async function callOpenAI(conn: LLMConnection, req: LLMRequest, minimal: boolean
     // seconds of latency, so ask every server flavour to answer directly.
     const qwen = /qwen/i.test(conn.model);
     if (conn.provider === 'groq' && qwen) body.reasoning_effort = 'none';
+    if (conn.provider === 'openrouter' && qwen) body.reasoning = { enabled: false };
+    if (conn.provider === 'openrouter' && conn.routing) body.provider = { sort: conn.routing };
     if (conn.provider === 'dashscope') body.enable_thinking = false;
     if (conn.provider === 'custom' && qwen) {
       body.chat_template_kwargs = { enable_thinking: false };

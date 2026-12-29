@@ -355,6 +355,8 @@ describe('configuration', () => {
     expect(c.llm).toMatchObject({ provider: 'custom', baseUrl: 'http://127.0.0.1:8000/v1', model: 'local' });
     expect(configFromEnv({ LLM_BASE_URL: 'https://openrouter.ai/api/v1', LLM_API_KEY: 'k' }).llm.provider).toBe('openrouter');
     expect(describeLLM(c.llm)).not.toContain('sk-secret');
+    expect(configFromEnv({ LLM_PROVIDER: 'openrouter', LLM_API_KEY: 'k', LLM_ROUTING: 'throughput' }).llm.routing).toBe('throughput');
+    expect(() => configFromEnv({ LLM_PROVIDER: 'openrouter', LLM_ROUTING: 'fast' })).toThrow(/LLM_ROUTING/);
     expect(() => configFromEnv({ LLM_PROVIDER: 'skynet' })).toThrow(/unknown provider/);
   });
 

@@ -19,6 +19,8 @@ export interface ServerConfig {
   trustProxy: number;
 }
 
+const ROUTING: NonNullable<LLMConnection['routing']>[] = ['throughput', 'latency', 'price'];
+
 const OFFLINE: LLMConnection = { provider: 'offline', apiKey: '', model: '', baseUrl: '' };
 
 /** The provider follows from the host of the base URL; anything unknown is a plain OpenAI-compatible server. */
@@ -45,6 +47,8 @@ export function llmFromEnv(env: Record<string, string | undefined>): LLMConnecti
   const named = (env.LLM_PROVIDER || '').trim() as LLMProviderId | '';
   if (named && !(named in LLM_PROVIDERS)) throw new Error(`LLM_PROVIDER: unknown provider, use one of ${Object.keys(LLM_PROVIDERS).join(', ')}`);
   if (!url && !named) return OFFLINE;
+  const routing = (env.LLM_ROUTING || '').trim() as NonNullable<LLMConnection['routing']> | '';
+  if (routing && !ROUTING.includes(routing)) throw new Error(`LLM_ROUTING: use one of ${ROUTING.join(', ')}`);
   const provider = named || providerOf(url);
   const preset = LLM_PROVIDERS[provider];
   if (preset.protocol === 'none') return OFFLINE;
@@ -54,6 +58,7 @@ export function llmFromEnv(env: Record<string, string | undefined>): LLMConnecti
     model: (env.LLM_MODEL || preset.defaultModel).trim(),
     // the file is how Docker and Kubernetes hand over secrets
     apiKey: (env.LLM_API_KEY || (env.LLM_API_KEY_FILE ? readFileSync(env.LLM_API_KEY_FILE, 'utf8') : '')).trim(),
+    ...(routing && { routing }),
   };
 }
 
