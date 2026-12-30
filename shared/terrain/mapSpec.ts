@@ -18,7 +18,8 @@ export interface MapSpec {
   centerSwamp?: number;
   /**
    * A forest wall across the whole map in front of the enemy base, between x0 and x1, with a single
-   * gate centred on gateY (late campaign levels). Not mirrored: it is the defender's advantage.
+   * gate centred on gateY (late campaign levels). It is the defender's advantage, unless `mirrored`
+   * gives the other base the same wall (the arena).
    */
-  fortress?: { x0: number; x1: number; gateY: number; gate: number };
+  fortress?: { x0: number; x1: number; gateY: number; gate: number; mirrored?: boolean };
 }

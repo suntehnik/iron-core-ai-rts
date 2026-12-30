@@ -40,9 +40,10 @@ interface JournalRow {
   won: number;
   reason: JournalSummary['reason'];
   duration: number;
+  field: number | null;
 }
 
-const summary = (r: JournalRow): JournalSummary => ({ id: r.battle, at: r.at, opponent: r.opponent, won: !!r.won, reason: r.reason, duration: r.duration });
+const summary = (r: JournalRow): JournalSummary => ({ id: r.battle, at: r.at, opponent: r.opponent, won: !!r.won, reason: r.reason, duration: r.duration, field: r.field });
 
 /** Fights in one answer to the client. */
 export const JOURNAL_PAGE = 30;
@@ -100,10 +101,14 @@ export class Store {
         prompt TEXT NOT NULL,
         totals TEXT NOT NULL,
         entries TEXT NOT NULL,
+        field INTEGER,
         PRIMARY KEY (account, battle)
       );
       CREATE INDEX IF NOT EXISTS journals_by_time ON journals (account, at);
     `);
+    // databases from before the arena had a choice of fields: every fight there was on a random map
+    const columns = this.db.prepare('PRAGMA table_info(journals)').all() as { name: string }[];
+    if (!columns.some(c => c.name === 'field')) this.db.exec('ALTER TABLE journals ADD COLUMN field INTEGER');
   }
 
   alive(): boolean {
@@ -181,14 +186,14 @@ export class Store {
   /** Every arena fight is kept, once for each side: a player reads only their own. */
   saveJournal(account: string, j: Omit<Journal, 'at'>) {
     this.db
-      .prepare('INSERT OR REPLACE INTO journals (account, battle, at, opponent, won, reason, duration, prompt, totals, entries) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(account, j.id, this.now(), j.opponent, j.won ? 1 : 0, j.reason, j.duration, j.prompt, JSON.stringify(j.totals), JSON.stringify(j.entries));
+      .prepare('INSERT OR REPLACE INTO journals (account, battle, at, opponent, won, reason, duration, prompt, totals, entries, field) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(account, j.id, this.now(), j.opponent, j.won ? 1 : 0, j.reason, j.duration, j.prompt, JSON.stringify(j.totals), JSON.stringify(j.entries), j.field);
   }
 
   /** A page of the account's fights, newest first. */
   journals(account: string, before = Number.MAX_SAFE_INTEGER): { list: JournalSummary[]; more: boolean } {
     const rows = this.db
-      .prepare('SELECT battle, at, opponent, won, reason, duration FROM journals WHERE account = ? AND at < ? ORDER BY at DESC LIMIT ?')
+      .prepare('SELECT battle, at, opponent, won, reason, duration, field FROM journals WHERE account = ? AND at < ? ORDER BY at DESC LIMIT ?')
       .all(account, before, JOURNAL_PAGE + 1) as unknown as JournalRow[];
     return { list: rows.slice(0, JOURNAL_PAGE).map(summary), more: rows.length > JOURNAL_PAGE };
   }

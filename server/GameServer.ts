@@ -4,6 +4,7 @@ import { Lang } from '../shared/i18n';
 import { ClientMessage, ErrorCode, PROTOCOL_VERSION, ROOM_CODE_LENGTH, ServerMessage } from '../shared/protocol';
 import { LLMConnection } from './ai/llm/LLMClient';
 import { Match, MatchPlayer, MatchResult, Seat, Viewer } from './game/Match';
+import { agreeOnField } from './game/arena';
 import { totalsView } from './game/view';
 import { RateLimit } from './net/limits';
 import { cleanNickname, parseClientMessage } from './net/validate';
@@ -32,6 +33,8 @@ interface Client {
   seat: Seat | null;
   /** the prompt for their commander in the arena fight they are looking for */
   arenaInstructions?: string;
+  /** the field they would like; undefined — any */
+  arenaField?: number;
   rate: RateLimit;
   strikes: number;
 }
@@ -230,15 +233,16 @@ export class GameServer {
     this.launch(new Match({ mode, level, players: [this.player(c)], llm: this.llm, instructions: mode === 'spectator' ? instructions : '', onEnd: (m, r) => this.ended(m, r) }), [c]);
   }
 
-  private startArena(a: Client, b: Client) {
+  private startArena(a: Client, b: Client, field?: number) {
     const pair = randomInt(2) ? [a, b] : [b, a];
-    this.launch(new Match({ mode: 'arena', players: pair.map(c => ({ ...this.player(c), instructions: c.arenaInstructions })), llm: this.llm, onEnd: (m, r) => this.ended(m, r) }), pair);
+    this.launch(new Match({ mode: 'arena', field, players: pair.map(c => ({ ...this.player(c), instructions: c.arenaInstructions })), llm: this.llm, onEnd: (m, r) => this.ended(m, r) }), pair);
   }
 
   private launch(match: Match, clients: Client[]) {
     this.matches.add(match);
     match.start();
     for (const c of clients) this.enter(c, match);
+    match.announce();
   }
 
   private ended(match: Match, result: MatchResult) {
@@ -256,6 +260,7 @@ export class GameServer {
           won: seat === winner,
           reason: result.reason,
           duration: Math.floor(match.state.gameTime),
+          field: match.field,
           prompt: director.commanderInstructions[team],
           totals: totalsView(match.state, team),
           entries: director.battleLog.entries,
@@ -297,7 +302,7 @@ export class GameServer {
     if (rival) {
       this.send(rival, { t: 'lobby', lobby: { state: 'idle' } });
       this.tellQueue();
-      this.startArena(rival, c);
+      this.startArena(rival, c, agreeOnField(rival.arenaField, c.arenaField));
       return;
     }
     this.queue.push(c);
@@ -323,7 +328,7 @@ export class GameServer {
     if (this.full()) return this.error(c, 'busy');
     this.leaveLobby(c);
     this.leaveLobby(host);
-    this.startArena(host, c);
+    this.startArena(host, c, host.arenaField); // whoever opens a room chooses its field
   }
 
   // ───────────────────────────── Requests ─────────────────────────────
@@ -377,9 +382,11 @@ export class GameServer {
       }
       case 'queue':
         c.arenaInstructions = msg.instructions;
+        c.arenaField = msg.field;
         return this.joinQueue(c);
       case 'room':
         c.arenaInstructions = msg.instructions;
+        c.arenaField = msg.field;
         return this.openRoom(c);
       case 'join':
         c.arenaInstructions = msg.instructions;

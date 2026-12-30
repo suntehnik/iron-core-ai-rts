@@ -1,16 +1,24 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configFromEnv, describeLLM } from '../server/config/env';
 import { RateLimit } from '../server/net/limits';
+import { GameState } from '../server/engine/GameState';
+import { arenaLevel } from '../server/game/arena';
 import { parseClientMessage } from '../server/net/validate';
 import { Store } from '../server/store/Store';
+import { ARENA_FIELDS } from '../shared/config/arenaFields';
 import { COINS } from '../shared/config/coins';
+import { levelConfig } from '../shared/config/levels';
+import { TERRAIN_CODE } from '../shared/terrain/TerrainGrid';
 import { setLanguage } from '../shared/i18n';
 import { ARENA_PROMPT_MAX, COMMANDER_INSTRUCTIONS_MAX, ORDER_MAX } from '../shared/protocol';
 import { RECONNECT_GRACE_SEC } from '../server/game/Match';
 import { serverUrl } from '../src/net/socket';
 import { Table } from './harness';
+
+const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -73,6 +81,81 @@ describe('arena', () => {
     expect(twin(s.pads.map(p => p.pos))).toBe(true);
     expect(cells.every((c, i) => c === cells[Math.floor(i / cols) * cols + (cols - 1 - (i % cols))])).toBe(true);
     expect(rows).toBeGreaterThan(0);
+  });
+
+  it('every field is the terrain of its campaign level, made a mirror with an open way between the bases', () => {
+    for (const n of [undefined, ...ARENA_FIELDS]) {
+      const s = new GameState({ level: arenaLevel(n), fair: true, equalStart: true });
+      const { cols, cells } = s.terrain;
+      expect(cells.every((c, i) => c === cells[Math.floor(i / cols) * cols + (cols - 1 - (i % cols))]), `field ${n}`).toBe(true);
+      expect(s.crystals).toBe(true);
+      expect(s.getHQ('enemy')!.maxHp).toBe(s.getHQ('player')!.maxHp);
+      expect(s.buildings.filter(b => b.team === 'enemy')).toHaveLength(s.buildings.filter(b => b.team === 'player').length);
+      if (n && n < 5) expect([...cells]).toEqual([...new GameState({ level: { ...levelConfig(n), n: 5 }, fair: true }).terrain.cells]);
+      const reach = new Set<number>();
+      const start = s.getHQ('player')!.pos;
+      const goal = s.getHQ('enemy')!.pos;
+      const todo = [Math.floor(start.y) * cols + Math.floor(start.x)];
+      while (todo.length) {
+        const i = todo.pop()!;
+        if (reach.has(i) || cells[i] === undefined || cells[i] === TERRAIN_CODE.forest || cells[i] === TERRAIN_CODE.rock) continue;
+        reach.add(i);
+        if (i % cols) todo.push(i - 1);
+        if (i % cols < cols - 1) todo.push(i + 1);
+        todo.push(i - cols, i + cols);
+      }
+      expect(reach.has(Math.floor(goal.y) * cols + Math.floor(goal.x)), `field ${n}`).toBe(true);
+    }
+  });
+
+  it('the queue plays a wanted field, a room the field of its creator', async () => {
+    const play = async (first: number, second: number, room = false) => {
+      const table = new Table();
+      const [a, b] = [await table.join(), await table.join()];
+      a.setArenaField(first);
+      b.setArenaField(second);
+      if (room) {
+        a.createRoom();
+        b.joinRoom((a.lobby as { code: string }).code);
+      } else {
+        a.findOpponent();
+        b.findOpponent();
+      }
+      expect(a.view!.field).toBe(b.view!.field);
+      expect(table.match(a).state.level!.id).toBe(a.view!.field ? levelConfig(a.view!.field).id : 'arena');
+      return { field: a.view!.field, table, a, b };
+    };
+    expect((await play(3, 3)).field).toBe(3);
+    expect((await play(0, 4)).field).toBe(4); // one player does not mind
+    expect((await play(7, 0)).field).toBe(7);
+    expect((await play(0, 0)).field).toBeNull();
+    expect([2, 6]).toContain((await play(2, 6)).field);
+    expect((await play(5, 2, true)).field).toBe(5);
+    expect((await play(0, 2, true)).field).toBeNull();
+    const { a, table } = await play(3, 3);
+    expect(a.notices.map(e => e.text).join()).toContain('Поле: Топи');
+    a.surrender();
+    table.run(1);
+    a.loadJournals();
+    expect(a.journals.list[0].field).toBe(3);
+  });
+
+  it('a database from before the choice of fields keeps its journals', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ironcore-'));
+    const file = join(dir, 'old.db');
+    try {
+      new Store(file).close();
+      const old = new DatabaseSync(file);
+      old.exec('ALTER TABLE journals DROP COLUMN field');
+      old.exec("INSERT INTO accounts (id, token_hash, nickname, coins, created_at) VALUES ('a1', 't', 'Old', 0, 1)");
+      old.exec("INSERT INTO journals (account, battle, at, opponent, won, reason, duration, prompt, totals, entries) VALUES ('a1', 'b1', 5, 'Rival', 1, 'hq', 60, 'p', '{}', '[]')");
+      old.close();
+      const store = new Store(file);
+      expect(store.journals('a1').list).toMatchObject([{ id: 'b1', opponent: 'Rival', field: null }]);
+      store.close();
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 
   it('nobody steers by hand, touches the other side or stops the clock', async () => {
@@ -384,6 +467,8 @@ describe('what a client may send', () => {
     expect(parseClientMessage(JSON.stringify({ t: 'queue', instructions: ' раз\r\nдва\u0000\n\n\n\nтри ' }))).toEqual({ t: 'queue', instructions: 'раз\nдва \n\nтри' });
     expect((parseClientMessage(JSON.stringify({ t: 'start', mode: 'spectator', level: 1, instructions: 'я'.repeat(9000) })) as { instructions: string }).instructions).toHaveLength(COMMANDER_INSTRUCTIONS_MAX);
     expect(parseClientMessage('{"t":"room","instructions":{"a":1}}')).toEqual({ t: 'room' });
+    expect(parseClientMessage('{"t":"queue","field":3}')).toEqual({ t: 'queue', field: 3 });
+    for (const field of [0, 8, -1, 2.5, '3', null, {}]) expect(parseClientMessage(JSON.stringify({ t: 'room', field }))).toEqual({ t: 'room' });
     expect(parseClientMessage(JSON.stringify({ t: 'economy', action: { type: 'build_harvester', count: 1e9, team: 'enemy' } }))).toEqual({ t: 'economy', action: { type: 'build_harvester', count: 8 } });
     expect(parseClientMessage(JSON.stringify({ t: 'settings', settings: { matchCoinLimit: 1e9, model: 'x' } }))).toEqual({ t: 'settings', settings: { matchCoinLimit: COINS.MAX_MATCH_LIMIT } });
   });

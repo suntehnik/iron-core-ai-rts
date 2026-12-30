@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { fieldName } from '../../shared/config/arenaFields';
 import { ArrowLeft, BookOpen, X } from 'lucide-react';
 import { JournalEntry, JournalSummary } from '../../shared/protocol';
 import { MessageKey, t } from '../../shared/i18n';
@@ -111,7 +112,7 @@ export const JournalsModal: React.FC<{ ctrl: GameClient; onClose: () => void }> 
 
 const Outcome: React.FC<{ j: JournalSummary }> = ({ j }) => (
   <span className="shrink-0 tabular-nums text-slate-300">
-    <b className={j.won ? 'text-amber-200' : 'text-rose-300'}>{t(j.won ? 'arena.wonShort' : 'arena.lostShort')}</b> · {formatTime(j.duration)} ·{' '}
+    <b className={j.won ? 'text-amber-200' : 'text-rose-300'}>{t(j.won ? 'arena.wonShort' : 'arena.lostShort')}</b> · {formatTime(j.duration)} · {fieldName(j.field)} ·{' '}
     {new Date(j.at).toLocaleString(undefined, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
   </span>
 );

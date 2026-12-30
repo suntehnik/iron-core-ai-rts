@@ -1,6 +1,11 @@
+/** Silence between the last spoken word and the next chime. */
+const CHIME_PAUSE_MS = 1500;
+
 class SoundEffectsManager {
   private ctx: AudioContext | null = null;
   private isMuted: boolean = false;
+  private speaking = false;
+  private quietUntil = 0;
 
   constructor() {
     if (typeof window === 'undefined') return;
@@ -25,6 +30,23 @@ class SoundEffectsManager {
     }
   }
 
+  /**
+   * A stopped context keeps its clock still, so everything started meanwhile would sound at once when it
+   * resumes. WebKit stops it for the time of a spoken phrase: the fight's sounds of those seconds burst out
+   * right after the last word. Such sounds are dropped instead.
+   */
+  private ready(): boolean {
+    if (this.isMuted) return false;
+    this.initCtx();
+    return this.ctx?.state === 'running';
+  }
+
+  /** The chime stays silent while an agent speaks and for a moment after the last word. */
+  public setSpeaking(speaking: boolean) {
+    if (this.speaking && !speaking) this.quietUntil = performance.now() + CHIME_PAUSE_MS;
+    this.speaking = speaking;
+  }
+
   public setMuted(muted: boolean) {
     this.isMuted = muted;
   }
@@ -35,9 +57,7 @@ class SoundEffectsManager {
   }
 
   public playLaser() {
-    if (this.isMuted) return;
-    this.initCtx();
-    if (!this.ctx) return;
+    if (!this.ready() || !this.ctx) return;
 
     try {
       const osc = this.ctx.createOscillator();
@@ -61,9 +81,7 @@ class SoundEffectsManager {
   }
 
   public playCannon() {
-    if (this.isMuted) return;
-    this.initCtx();
-    if (!this.ctx) return;
+    if (!this.ready() || !this.ctx) return;
 
     try {
       const osc = this.ctx.createOscillator();
@@ -85,9 +103,7 @@ class SoundEffectsManager {
   }
 
   public playExplosion() {
-    if (this.isMuted) return;
-    this.initCtx();
-    if (!this.ctx) return;
+    if (!this.ready() || !this.ctx) return;
 
     try {
       // Noise burst for explosion
@@ -120,9 +136,8 @@ class SoundEffectsManager {
   }
 
   public playBatchReady() {
-    if (this.isMuted) return;
-    this.initCtx();
-    if (!this.ctx) return;
+    if (this.speaking || performance.now() < this.quietUntil) return;
+    if (!this.ready() || !this.ctx) return;
 
     try {
       const now = this.ctx.currentTime;
@@ -133,22 +148,22 @@ class SoundEffectsManager {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, now + idx * 0.08);
 
-        gain.gain.setValueAtTime(0.2, now + idx * 0.08);
-        gain.gain.exponentialRampToValueAtTime(0.01, now + idx * 0.08 + 0.2);
+        // a soft start and a full fade: an abrupt edge is heard as a metallic click
+        gain.gain.setValueAtTime(0, now + idx * 0.08);
+        gain.gain.linearRampToValueAtTime(0.09, now + idx * 0.08 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.08 + 0.3);
 
         osc.connect(gain);
         gain.connect(this.ctx!.destination);
 
         osc.start(now + idx * 0.08);
-        osc.stop(now + idx * 0.08 + 0.2);
+        osc.stop(now + idx * 0.08 + 0.3);
       });
     } catch {}
   }
 
   public playClick() {
-    if (this.isMuted) return;
-    this.initCtx();
-    if (!this.ctx) return;
+    if (!this.ready() || !this.ctx) return;
 
     try {
       const osc = this.ctx.createOscillator();

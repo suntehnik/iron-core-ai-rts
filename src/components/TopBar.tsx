@@ -1,4 +1,5 @@
 import React from "react";
+import { fieldName } from "../../shared/config/arenaFields";
 import {
   Box,
   Clock,
@@ -88,6 +89,12 @@ export const TopBar: React.FC<{
             team="enemy"
           />
         </div>
+        {s.mode === "arena" && (
+          <span className="hud-level">
+            <Flag />
+            {fieldName(s.field)}
+          </span>
+        )}
         {s.level && (
           <span className="hud-level">
             <Flag />

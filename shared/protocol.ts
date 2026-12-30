@@ -263,6 +263,8 @@ export interface JournalSummary {
   reason: 'hq' | 'surrender' | 'disconnect';
   /** seconds */
   duration: number;
+  /** the field played; null — a random map */
+  field: number | null;
 }
 
 /** A saved arena fight as its player's side saw it. */
@@ -301,6 +303,8 @@ export interface MatchView {
   started: boolean;
   /** campaign level; null in the arena */
   level: number | null;
+  /** arena: the campaign level whose terrain is played; null — a random map, or another mode */
+  field: number | null;
   paused: boolean;
   timeScale: number;
   result: null | { won: boolean; reason: 'hq' | 'surrender' | 'disconnect' };
@@ -439,8 +443,9 @@ export type ClientMessage =
   /** `purchaseId` makes a repeated request (a lost answer) count once */
   | { t: 'buy'; pack: CoinPackId; purchaseId: string }
   /** `instructions` are the prompt for the player's own commander; the opponent never sees it */
-  | { t: 'queue'; instructions?: string }
-  | { t: 'room'; instructions?: string }
+  /** `field`: the wanted arena field (a campaign level's number); none — any. In a room its creator decides */
+  | { t: 'queue'; instructions?: string; field?: number }
+  | { t: 'room'; instructions?: string; field?: number }
   | { t: 'join'; code: string; instructions?: string }
   | { t: 'leaveLobby' }
   /** the player's own saved fights, older than `before` (ms) */

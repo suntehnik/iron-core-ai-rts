@@ -200,6 +200,7 @@ function fortressWall(f: NonNullable<MapSpec['fortress']>, cols: number, rows: n
     const wobble = 0.7 * Math.sin(cy * 0.7 + phase);
     for (let cx = Math.floor(f.x0 + wobble); cx <= Math.ceil(f.x1 + wobble); cx++) {
       if (cx >= 0 && cx < cols) cells[cy * cols + cx] = TERRAIN_CODE.forest;
+      if (f.mirrored && cx >= 0 && cx < cols) cells[cy * cols + (cols - 1 - cx)] = TERRAIN_CODE.forest;
     }
   }
 }

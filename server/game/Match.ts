@@ -16,6 +16,7 @@ import { AI_TARIFFS } from '../config/tariffs';
 import { TrialReport, pickTrialOpponent, runDesignTrialAsync, trialKey, trialVerdict } from '../engine/DesignTrial';
 import { GameState, opposite } from '../engine/GameState';
 import { withLanguage } from '../language';
+import { fieldName } from '../../shared/config/arenaFields';
 import { arenaLevel } from './arena';
 import { matchView, tickView } from './view';
 
@@ -90,6 +91,8 @@ export interface MatchOptions {
   mode: GameMode;
   /** campaign level (human and spectator modes) */
   level?: number;
+  /** arena: the campaign level whose terrain is played; undefined — a random map */
+  field?: number;
   /** one player, or two for the arena (in random order: the first plays the left side) */
   players: MatchPlayer[];
   llm: LLMConnection;
@@ -103,6 +106,7 @@ export class Match {
   readonly id: string = randomUUID().slice(0, 8);
   readonly mode: GameMode;
   readonly level: number;
+  readonly field: number | null;
   readonly instructions: string;
   readonly state: GameState;
   readonly seats: Seat[];
@@ -119,6 +123,7 @@ export class Match {
   constructor(o: MatchOptions) {
     this.mode = o.mode;
     this.level = o.level ?? 1;
+    this.field = (o.mode === 'arena' && o.field) || null;
     this.instructions = o.instructions ?? '';
     this.llm = o.llm;
     this.onEnd = o.onEnd;
@@ -133,7 +138,7 @@ export class Match {
         return lang ? withLanguage(lang, fn) : fn();
       };
       return o.mode === 'arena'
-        ? new GameState({ level: arenaLevel(), fair: true, equalStart: true, runAs })
+        ? new GameState({ level: arenaLevel(o.field), fair: true, equalStart: true, runAs })
         : new GameState({ level: levelConfig(this.level), fair: o.mode === 'spectator', runAs });
     });
     this.seats = o.players.map((player, i) => this.createSeat(teams[i], player));
@@ -311,12 +316,16 @@ export class Match {
   start() {
     this.started = true;
     this.state.isPaused = false;
+    for (const s of this.seats) s.dirty = true;
+  }
+
+  /** Tells the players of an arena fight whom and where they fight; they must have entered the match already. */
+  announce() {
     if (this.mode === 'arena') {
       for (const seat of this.seats) {
-        this.speakAs(seat, () => this.notify(seat, t('arena.started', { name: this.opponentOf(seat)!.nickname }), 'info'));
+        this.speakAs(seat, () => this.notify(seat, t('arena.started', { name: this.opponentOf(seat)!.nickname, field: fieldName(this.field) }), 'info'));
       }
     }
-    for (const s of this.seats) s.dirty = true;
   }
 
   // ───────────────────────────── What the players receive ─────────────────────────────

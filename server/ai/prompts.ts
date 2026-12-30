@@ -1,5 +1,9 @@
 import { CommanderMemory, advancePct } from './BattleLog';
 import { COMMANDERS } from './commanders';
+import { fieldDescription, fieldName } from '../../shared/config/arenaFields';
+import { CAMPAIGN } from '../../shared/config/levels';
+import { Lang } from '../../shared/i18n';
+import { withLanguage } from '../language';
 import { DOCTRINE_TEXT } from './doctrines';
 import { ProductionProposal } from './types';
 import { CHASSIS_CATALOG, MODULES_CATALOG } from '../../shared/config/catalog';
@@ -467,6 +471,12 @@ function forcesLine(f: JournalForces): string {
   return `боевых ${f.army}, добытчиков ${f.harvesters}, металл ${f.metal}, построено ${f.built}, потеряно ${f.lost}, уничтожено ${f.kills}, штабы ${f.hq}%/${f.enemyHq}%`;
 }
 
+/** The arena field by the name the player knows it by, and its ground. */
+export function fieldLine(state: GameState, lang: Lang): string {
+  const n = CAMPAIGN.find(l => l.id === state.level?.id)?.n;
+  return withLanguage(lang, () => `${fieldName(n)}. ${n ? fieldDescription(n) : ''}`.trim());
+}
+
 export function arenaUserPrompt(state: GameState, team: Team, m: CommanderMemory, prompt: string, trigger: string | null): string {
   const t = state.teams[team];
   const now = state.gameTime;
@@ -477,6 +487,7 @@ export function arenaUserPrompt(state: GameState, team: Team, m: CommanderMemory
     : enemyArmyLine(state, team);
   return [
     `ВРЕМЯ БОЯ: ${clock(now)} (${Math.round(now)} с)`,
+    `ПОЛЕ БОЯ: ${fieldLine(state, 'ru')}`,
     ...(trigger ? [`ТОЛЬКО ЧТО: ${trigger}`] : []),
     `ТВОЯ АРМИЯ СЕЙЧАС: ${a.combatUnits} боевых машин, средняя прочность ${a.avgHpPct}%${advance === null ? '' : `, передовая прошла ${advance}% пути до вражеского штаба`}`,
     `ПОСТРОЕНО ЗА БОЙ: ${m.built.total} боевых машин${m.built.byChassis.length ? ` (${m.built.byChassis.map(([c, n]) => `${c} ×${n}`).join(', ')})` : ''}; потеряно ${t.economy.totals.unitsLost}, уничтожено врагов ${t.economy.totals.kills}`,

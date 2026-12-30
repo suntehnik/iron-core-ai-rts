@@ -10,7 +10,7 @@ import { PadBuildingType, Team } from '../../shared/types/game';
 import { RobotDesign } from '../../shared/types/robot';
 import { CommanderMemory, advancePct } from './BattleLog';
 import { JournalForces } from '../../shared/protocol';
-import { PromptSet, cleanInstructions, clock, componentFloor, namelessIntel, planLine, queuedLabel } from './prompts';
+import { PromptSet, cleanInstructions, clock, componentFloor, fieldLine, namelessIntel, planLine, queuedLabel } from './prompts';
 
 /**
  * English agent prompts for the English and Italian game. Roles, rules and reply formats mirror
@@ -400,6 +400,7 @@ Answer with JSON only, the fields in this order:
     const enemyArmy = intel.radar ? `radar: ${intel.radar.total} combat robots in all, ${intel.visible} in sight` : enemyArmyLine(state, team);
     return [
       `FIGHT TIME: ${clock(now)} (${Math.round(now)} s)`,
+      `BATTLEFIELD: ${fieldLine(state, 'en')}`,
       ...(trigger ? [`JUST NOW: ${trigger}`] : []),
       `YOUR ARMY NOW: ${a.combatUnits} combat robots, average integrity ${a.avgHpPct}%${advance === null ? '' : `, the front line is ${advance}% of the way to the enemy HQ`}`,
       `BUILT IN THIS FIGHT: ${m.built.total} combat robots${m.built.byChassis.length ? ` (${m.built.byChassis.map(([c, n]) => `${c} ×${n}`).join(', ')})` : ''}; lost ${t.economy.totals.unitsLost}, enemies destroyed ${t.economy.totals.kills}`,

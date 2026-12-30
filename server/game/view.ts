@@ -34,6 +34,7 @@ export function matchView(m: Match, seat: Seat): MatchView {
     mode: m.mode,
     started: m.started,
     level: m.mode === 'arena' ? null : (s.level?.n ?? null),
+    field: m.field,
     paused: s.isPaused,
     timeScale: m.timeScale,
     result: m.result && { won: m.result.winner === me, reason: m.result.reason },

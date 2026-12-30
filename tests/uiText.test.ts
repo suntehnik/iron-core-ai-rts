@@ -30,7 +30,7 @@ function renderHud(ctrl: GameClient): Record<string, string> {
   const panels: Record<string, [FC<never>, object]> = {
     GameMenu: [GameMenu, { ctrl, onSettings: noop, onCoins: noop }],
     TopBar: [TopBar, { ctrl }],
-    BriefingOverlay: [BriefingOverlay, { ctrl, onOpenSettings: noop }],
+    ...Object.fromEntries((['home', 'campaign', 'arena', 'ai'] as const).map(initial => [`BriefingOverlay ${initial}`, [BriefingOverlay, { ctrl, onOpenSettings: noop, initial }] as [FC<never>, object]])),
     SettingsModal: [SettingsModal, { ctrl, onClose: noop }],
     CoinPanel: [CoinPanel, { ctrl }],
     ProductionPanel: [ProductionPanel, { ctrl }],

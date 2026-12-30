@@ -1,4 +1,5 @@
 import { CoinPackId } from '../../shared/config/coins';
+import { ARENA_FIELDS } from '../../shared/config/arenaFields';
 import { ENDLESS_FROM } from '../../shared/config/levels';
 import { GAME_BALANCE } from '../../shared/config/balance';
 import { LANGS, Lang, MessageKey, getLanguage, languageFromLocale, setLanguage, t } from '../../shared/i18n';
@@ -30,6 +31,7 @@ const TOKEN_KEY = 'ironcore_token';
 const LANGUAGE_KEY = 'ironcore_lang';
 const MUTED_KEY = 'ironcore_muted';
 const ALLY_INSTRUCTIONS_KEY = 'ironcore_ally_instructions_v1';
+const ARENA_FIELD_KEY = 'ironcore_arena_field_v1';
 const ARENA_INSTRUCTIONS_KEY = 'ironcore_arena_instructions_v1';
 /** Saved by the version that ran in the browser alone: progress moves to the account, the rest is deleted. */
 const OLD_CAMPAIGN_KEY = 'ironcore_campaign_v1';
@@ -105,6 +107,8 @@ export class GameClient {
   allyInstructions = storage.get(ALLY_INSTRUCTIONS_KEY) ?? '';
   /** The strategy for the player's own commander in the arena, kept between visits */
   arenaInstructions = storage.get(ARENA_INSTRUCTIONS_KEY) ?? '';
+  /** the arena field to ask for: a campaign level's number, 0 — any; kept between visits */
+  arenaField = ARENA_FIELDS.find(n => String(n) === storage.get(ARENA_FIELD_KEY)) ?? 0;
   /** saved arena fights: the pages loaded so far, and the one being read */
   journals: { list: JournalSummary[]; more: boolean; open: Journal | null } = { list: [], more: false, open: null };
   voice = { listening: false, transcript: '', speaking: false, supported: voiceService.isSupported(), error: '' };
@@ -361,19 +365,25 @@ export class GameClient {
   findOpponent() {
     sounds.playClick();
     analytics.track('arena_lobby', { action: 'queue' });
-    this.send({ t: 'queue', instructions: this.arenaInstructions });
+    this.send({ t: 'queue', instructions: this.arenaInstructions, field: this.arenaField || undefined });
   }
 
   createRoom() {
     sounds.playClick();
     analytics.track('arena_lobby', { action: 'room' });
-    this.send({ t: 'room', instructions: this.arenaInstructions });
+    this.send({ t: 'room', instructions: this.arenaInstructions, field: this.arenaField || undefined });
   }
 
   joinRoom(code: string) {
     sounds.playClick();
     analytics.track('arena_lobby', { action: 'join' });
     this.send({ t: 'join', code, instructions: this.arenaInstructions });
+  }
+
+  setArenaField(field: number) {
+    this.arenaField = field;
+    storage.set(ARENA_FIELD_KEY, String(field));
+    this.bump();
   }
 
   /** The first page of saved fights, or the next one. */
@@ -660,8 +670,10 @@ export class GameClient {
   private speak(text: string) {
     this.voice.speaking = voiceService.speak(text, () => {
       this.voice.speaking = false;
+      sounds.setSpeaking(false);
       this.bump();
     });
+    sounds.setSpeaking(this.voice.speaking);
   }
 
   // ───────────────────────────── Analytics (anonymous: counts and enums only) ─────────────────────────────

@@ -12,6 +12,7 @@ export class VoiceService {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private recognition: any = null;
   private listening = false;
+  private current: SpeechSynthesisUtterance | null = null;
   private startedAt = 0;
   private onResult: ((r: ASRResult) => void) | null = null;
   private onError: ((error: string) => void) | null = null;
@@ -87,7 +88,7 @@ export class VoiceService {
 
   speak(text: string, onEnd?: () => void): boolean {
     if (typeof window === 'undefined' || !window.speechSynthesis) return false;
-    window.speechSynthesis.cancel();
+    this.stopSpeaking();
     const utterance = new SpeechSynthesisUtterance(text);
     const lang = getLanguage();
     utterance.lang = SPEECH_LOCALE[lang];
@@ -95,14 +96,23 @@ export class VoiceService {
     utterance.pitch = 0.95;
     const voice = window.speechSynthesis.getVoices().find(v => v.lang.toLowerCase().startsWith(lang));
     if (voice) utterance.voice = voice;
-    utterance.onend = () => onEnd?.();
-    utterance.onerror = () => onEnd?.();
+    // an interrupted phrase reports its end after the next one has begun: only the current one counts
+    this.current = utterance;
+    const done = () => {
+      if (this.current !== utterance) return;
+      this.current = null;
+      onEnd?.();
+    };
+    utterance.onend = done;
+    utterance.onerror = done;
     window.speechSynthesis.speak(utterance);
     return true;
   }
 
   stopSpeaking() {
-    if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel();
+    if (typeof window === 'undefined' || !window.speechSynthesis) return;
+    // cancelling an idle synthesizer can be heard as a click
+    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
   }
 }
 

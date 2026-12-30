@@ -1,4 +1,5 @@
 import { COIN_PACKS, COINS } from '../../shared/config/coins';
+import { ARENA_FIELDS } from '../../shared/config/arenaFields';
 import { LANGS } from '../../shared/i18n';
 import { PRIORITIES, RANGES, STANCES } from '../../shared/labels';
 import { ARENA_PROMPT_MAX, ClientMessage, COMMANDER_INSTRUCTIONS_MAX, EconomyAction, NICKNAME_MAX, ORDER_MAX, PlanPatch, PlayerSettings, ROOM_CODE_LENGTH } from '../../shared/protocol';
@@ -173,7 +174,7 @@ export function parseClientMessage(data: string): ClientMessage | null {
     }
     case 'queue':
     case 'room':
-      return { t: m.t, instructions: arenaPrompt(m.instructions) };
+      return { t: m.t, instructions: arenaPrompt(m.instructions), field: oneOf(m.field, ARENA_FIELDS) ? m.field : undefined };
     case 'journals':
       return { t: 'journals', before: num(m.before, 0, Number.MAX_SAFE_INTEGER) ?? undefined };
     case 'journal': {

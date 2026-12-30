@@ -8,9 +8,11 @@ import { Team } from '../../shared/types/game';
 import { usePhoneLayout } from './device';
 import { ArenaPrompt } from './ArenaPanel';
 import { BattleJournal } from './BattleJournal';
+import { FieldPicker } from './FieldPicker';
 import { CommanderPortrait } from './Portraits';
 import { cx, fmtCoins, formatTime } from './ui';
 import { MessageKey, t } from '../../shared/i18n';
+import { fieldName } from '../../shared/config/arenaFields';
 import { levelConfig } from '../../shared/config/levels';
 import { levelName } from '../game/levelText';
 
@@ -58,7 +60,7 @@ export const VictoryModal: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
             <p className="text-sm text-slate-300 mt-1">
               {opponent ? t(ARENA_TEXT[`${won ? 'won' : 'lost'}_${reason}`], { name: opponent.nickname }) : won ? t('victory.wonText') : t('victory.lostText')}
             </p>
-            {arena && ctrl.profile && <p className="text-sm font-semibold mt-1 text-amber-200">{t('arena.record', { w: ctrl.profile.arena.wins, l: ctrl.profile.arena.losses })}</p>}
+            {arena && ctrl.profile && <p className="text-sm font-semibold mt-1 text-amber-200">{t('arena.record', { w: ctrl.profile.arena.wins, l: ctrl.profile.arena.losses })} · {fieldName(s.field)}</p>}
             {level && (
               <p className={`text-sm font-semibold mt-1 ${won ? 'text-amber-200' : 'text-slate-200'}`}>
                 {t(won ? 'victory.levelCleared' : 'victory.levelFailed', { n: level.n, name: levelName(level) })}
@@ -84,7 +86,10 @@ export const VictoryModal: React.FC<{ ctrl: GameClient }> = ({ ctrl }) => {
                 <BattleJournal entries={s.journal ?? []} newestFirst />
               </div>
             </details>
-            <ArenaPrompt ctrl={ctrl} compact={phone} />
+            <div className="mt-2 flex flex-col gap-2">
+              <ArenaPrompt ctrl={ctrl} compact={phone} />
+              <FieldPicker ctrl={ctrl} compact />
+            </div>
           </div>
         )}
         {level ? (

@@ -634,6 +634,7 @@ describe('the arena commander', () => {
       await play(35);
       const p = mock.prompts.filter(x => x.user.includes(mine)).pop()!;
       expect(p.system).toContain(lang === 'ru' ? 'ПРИОРИТЕТЫ' : 'PRIORITIES');
+      expect(p.user).toContain(lang === 'ru' ? 'ПОЛЕ БОЯ: Случайное поле' : 'BATTLEFIELD: Random field');
       if (lang === 'it') expect(p.system).toContain('in Italian');
       expect(p.user.slice(-600).includes(lang === 'ru' ? `«${mine}»\n` : `"${mine}"\n`)).toBe(true);
     }).finally(() => setLanguage('ru'));
